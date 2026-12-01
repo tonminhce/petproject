@@ -58,7 +58,15 @@ public final class ClientIpResolver {
         if (entries.isEmpty()) {
             return Optional.empty();
         }
-        final int index = Math.max(0, entries.size() - trustedProxyPolicy.hops());
+        int index = entries.size() - 1;
+        int remainingHops = trustedProxyPolicy.hops();
+        while (index >= 0 && remainingHops > 0 && trustedProxyPolicy.isTrusted(entries.get(index))) {
+            index--;
+            remainingHops--;
+        }
+        if (index < 0 || trustedProxyPolicy.isTrusted(entries.get(index))) {
+            return Optional.empty();
+        }
         return LiteralIpAddress.canonicalize(entries.get(index));
     }
 }

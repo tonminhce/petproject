@@ -63,6 +63,8 @@ gateway:
   trusted-proxy:
     cidrs: ${GATEWAY_TRUSTED_PROXY_CIDRS:}
     hops: ${GATEWAY_TRUSTED_PROXY_HOPS:0}
+  edge:
+    require-trusted-proxy: ${GATEWAY_EDGE_REQUIRE_TRUSTED_PROXY:false}
   rate-limit:
     enabled: ${GATEWAY_RATE_LIMIT_ENABLED:true}
     replenish-rate: ${GATEWAY_RATE_LIMIT_REPLENISH_RATE:100}

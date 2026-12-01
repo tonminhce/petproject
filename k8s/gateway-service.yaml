@@ -1,3 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-trusted-proxy
+  namespace: shop-system
+data:
+  cidrs: "10.244.0.0/16"
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -40,6 +48,15 @@ spec:
               value: "6379"
             - name: CORS_ALLOWED_ORIGIN_PATTERNS
               value: "https://shop.example.com"
+            - name: GATEWAY_TRUSTED_PROXY_CIDRS
+              valueFrom:
+                configMapKeyRef:
+                  name: gateway-trusted-proxy
+                  key: cidrs
+            - name: GATEWAY_TRUSTED_PROXY_HOPS
+              value: "1"
+            - name: GATEWAY_EDGE_REQUIRE_TRUSTED_PROXY
+              value: "true"
           resources:
             requests:
               cpu: 500m
