@@ -142,17 +142,19 @@ class WebFluxRouteTests {
     }
 
     @Test
-    void cartsWithoutTokenIs401() {
+    void guestCartWithoutTokenIsProxiedToOrderService() {
         client.get().uri("/api/v1/carts/me")
+                .header("X-Guest-Cart-Id", "guest-1")
                 .exchange()
-                .expectStatus().isUnauthorized();
+                .expectStatus().isOk();
 
-        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/carts.*")));
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/carts/me")));
     }
 
     @Test
-    void cartsMergeWithoutTokenIs401() {
+    void cartWithInvalidTokenIs401() {
         client.post().uri("/api/v1/carts/merge")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt")
                 .exchange()
                 .expectStatus().isUnauthorized();
 
