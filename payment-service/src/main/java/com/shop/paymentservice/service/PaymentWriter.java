@@ -1,11 +1,15 @@
 package com.shop.paymentservice.service;
 
+import com.shop.paymentservice.constant.PaymentStatus;
 import com.shop.paymentservice.entity.Payment;
 import com.shop.paymentservice.entity.PaymentEvent;
 import com.shop.paymentservice.outbox.PaymentEventPublisher;
 import com.shop.paymentservice.repository.PaymentEventRepository;
 import com.shop.paymentservice.repository.PaymentRepository;
 import lombok.RequiredArgsConstructor;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,5 +69,42 @@ public class PaymentWriter {
         Payment saved = repository.saveAndFlush(payment);
         publisher.publish(saved, outboxEventType);
         return saved;
+    }
+
+    @Transactional
+    public int claimRefundLease(UUID id) {
+        return repository.claimRefundLease(id);
+    }
+
+    @Transactional
+    public void releaseRefundLease(UUID id) {
+        repository.releaseRefundLease(id);
+    }
+
+    @Transactional
+    public Optional<Payment> completeRefund(UUID id) {
+        Optional<Payment> loaded = repository.findById(id);
+        if (loaded.isEmpty() || loaded.get().getStatus() == PaymentStatus.REFUNDED) {
+            repository.releaseRefundLease(id);
+            return Optional.empty();
+        }
+        Payment payment = loaded.get();
+        payment.setPreviousStatus(payment.getStatus());
+        payment.setStatus(PaymentStatus.REFUNDED);
+        payment.setRefundedAmount(payment.getAmount());
+        Payment saved = repository.saveAndFlush(payment);
+        repository.releaseRefundLease(id);
+        publishLifecycleEvent(saved, "payment.refunded.v1");
+        return Optional.of(saved);
+    }
+
+    @Transactional
+    public int recordCompensationFailure(UUID id, String error) {
+        return repository.recordCompensationFailure(id, error);
+    }
+
+    @Transactional
+    public int recordOrderCancellation(UUID orderId, String previousStatus, boolean refundEligible, Instant cancelledAt) {
+        return repository.recordOrderCancellation(orderId, previousStatus, refundEligible, cancelledAt);
     }
 }

@@ -20,6 +20,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -156,29 +157,50 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     @Override
-    @Transactional
     public PaymentResponse refund(UUID id) {
-        Payment payment = requirePayment(id);
-        if (payment.getStatus() != PaymentStatus.CAPTURED) {
-            throw BusinessException.of(ErrorCode.REFUND_INVALID_STATE, payment.getStatus());
+        Payment before = requirePayment(id);
+        if (before.getStatus() != PaymentStatus.CAPTURED && before.getStatus() != PaymentStatus.PARTIALLY_REFUNDED) {
+            throw BusinessException.of(ErrorCode.REFUND_INVALID_STATE, before.getStatus());
         }
-        PaymentProvider provider = resolveRegisteredProvider(payment.getProvider());
-        ProviderResult result = provider.refund(payment.getId(), payment.getAmount(), payment.getIdempotencyKey(),
-                payment.getProviderIntentId());
-        return switch (result.outcome()) {
-            case CONFIRMED -> refundConfirmed(payment);
+        if (writer.claimRefundLease(id) == 0) {
+            throw BusinessException.of(ErrorCode.REFUND_IN_PROGRESS, id);
+        }
+        Payment current = requirePayment(id);
+        if (current.getStatus() != PaymentStatus.CAPTURED && current.getStatus() != PaymentStatus.PARTIALLY_REFUNDED) {
+            writer.releaseRefundLease(id);
+            throw BusinessException.of(ErrorCode.REFUND_INVALID_STATE, current.getStatus());
+        }
+        BigDecimal remaining = current.getAmount().subtract(current.getRefundedAmount());
+        if (remaining.signum() <= 0) {
+            writer.releaseRefundLease(id);
+            throw BusinessException.of(ErrorCode.REFUND_INVALID_STATE, current.getStatus());
+        }
+        PaymentProvider provider = resolveRegisteredProvider(current.getProvider());
+        if (hasPriorRefundAttempt(id) && provider.refundSucceeded(current.getProviderIntentId(), current.getAmount()).orElse(false)) {
+            return completeRefundResponse(id);
+        }
+        ProviderResult result = provider.refund(current.getId(), remaining,
+                "comp-" + current.getId() + "-" + remaining.toPlainString(), current.getProviderIntentId());
+        switch (result.outcome()) {
+            case CONFIRMED -> { }
             case INDETERMINATE -> throw BusinessException.of(ErrorCode.SERVICE_UNAVAILABLE, result.providerEventId());
-            case REQUIRES_CONFIRMATION, REJECTED ->
-                    throw BusinessException.of(ErrorCode.PAYMENT_PROVIDER_REJECTED, result.providerEventId());
-        };
+            case REQUIRES_CONFIRMATION, REJECTED -> {
+                writer.releaseRefundLease(id);
+                throw BusinessException.of(ErrorCode.PAYMENT_PROVIDER_REJECTED, result.providerEventId());
+            }
+        }
+        return completeRefundResponse(id);
     }
 
-    private PaymentResponse refundConfirmed(Payment payment) {
-        payment.setPreviousStatus(PaymentStatus.CAPTURED);
-        payment.setStatus(PaymentStatus.REFUNDED);
-        Payment saved = writer.save(payment);
-        writer.publishLifecycleEvent(saved, "payment.refunded.v1");
-        return PaymentResponse.from(saved);
+    private boolean hasPriorRefundAttempt(UUID id) {
+        Integer attempts = repository.findCompensationAttempts(id);
+        return attempts != null && attempts > 0;
+    }
+
+    private PaymentResponse completeRefundResponse(UUID id) {
+        return writer.completeRefund(id)
+                .map(PaymentResponse::from)
+                .orElseGet(() -> PaymentResponse.from(requirePayment(id)));
     }
 
     @Override

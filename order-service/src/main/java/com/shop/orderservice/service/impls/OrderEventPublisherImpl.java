@@ -68,9 +68,10 @@ public class OrderEventPublisherImpl implements OrderEventPublisher {
     }
 
     @Override
-    public void publishCancelled(Order order) {
+    public void publishCancelled(Order order, OrderStatus previousStatus) {
         Map<String, Object> data = new HashMap<>();
         data.put("orderId", order.getId());
+        data.put("previousStatus", previousStatus != null ? previousStatus.name() : null);
         data.put("cancelledAt", order.getCancelledAt() != null ? order.getCancelledAt().toString() : Instant.now().toString());
         data.put("refunded", false);
         save(order.getId(), "order.cancelled.v1", data);

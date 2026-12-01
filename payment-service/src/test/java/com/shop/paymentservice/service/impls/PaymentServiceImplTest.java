@@ -1,5 +1,8 @@
 package com.shop.paymentservice.service.impls;
 
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import com.shop.common.core.exception.BusinessException;
 import com.shop.common.core.exception.ErrorCode;
 import com.shop.paymentservice.constant.PaymentStatus;
@@ -221,23 +224,21 @@ class PaymentServiceImplTest {
     }
 
     @Test
-    void refund_capturedPayment_callsProvider() {
+    void refund_capturedPayment_claimsLeaseAndCallsProviderOnce() {
         Payment captured = payment(PaymentStatus.CAPTURED);
         when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(captured));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
         when(provider.name()).thenReturn("mock");
-        when(provider.refund(PAYMENT_ID, AMOUNT, IDEMPOTENCY_KEY, null))
+        when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))
                 .thenReturn(PaymentProvider.ProviderResult.confirmed("mock-evt-2"));
-        when(writer.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(writer.completeRefund(PAYMENT_ID)).thenReturn(Optional.of(captured));
 
         PaymentResponse result = service.refund(PAYMENT_ID);
 
-        verify(provider).refund(PAYMENT_ID, AMOUNT, IDEMPOTENCY_KEY, null);
-        verify(writer).save(captured);
-        verify(writer).publishLifecycleEvent(captured, "payment.refunded.v1");
+        verify(provider, times(1)).refund(PAYMENT_ID, AMOUNT, refundKey(), null);
+        verify(writer).completeRefund(PAYMENT_ID);
+        verify(writer, never()).releaseRefundLease(any());
         assertThat(result.id()).isEqualTo(PAYMENT_ID);
-        assertThat(result.status()).isEqualTo(PaymentStatus.REFUNDED);
-        assertThat(captured.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
-        assertThat(captured.getPreviousStatus()).isEqualTo(PaymentStatus.CAPTURED);
     }
 
     @Test
@@ -245,30 +246,58 @@ class PaymentServiceImplTest {
         Payment captured = payment(PaymentStatus.CAPTURED);
         captured.setProviderIntentId("pi_stored_1");
         when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(captured));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
         when(provider.name()).thenReturn("mock");
-        when(provider.refund(PAYMENT_ID, AMOUNT, IDEMPOTENCY_KEY, "pi_stored_1"))
+        when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), "pi_stored_1"))
                 .thenReturn(PaymentProvider.ProviderResult.confirmed("mock-evt-3"));
-        when(writer.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(writer.completeRefund(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.REFUNDED)));
 
         PaymentResponse result = service.refund(PAYMENT_ID);
 
-        verify(provider).refund(PAYMENT_ID, AMOUNT, IDEMPOTENCY_KEY, "pi_stored_1");
+        verify(provider).refund(PAYMENT_ID, AMOUNT, refundKey(), "pi_stored_1");
         assertThat(result.status()).isEqualTo(PaymentStatus.REFUNDED);
     }
 
     @Test
-    void refund_providerRejected_throwsPaymentProviderRejected() {
-        Payment captured = payment(PaymentStatus.CAPTURED);
-        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(captured));
+    void refund_leaseHeld_throwsRefundInProgressWithoutProviderCall() {
+        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(0);
+
+        assertThatThrownBy(() -> service.refund(PAYMENT_ID))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.REFUND_IN_PROGRESS.getCode()));
+        verifyNoInteractions(provider);
+        verify(writer, never()).completeRefund(any());
+    }
+
+    @Test
+    void refund_providerRejected_releasesLeaseAndThrowsPaymentProviderRejected() {
+        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
         when(provider.name()).thenReturn("mock");
-        when(provider.refund(PAYMENT_ID, AMOUNT, IDEMPOTENCY_KEY, null))
+        when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))
                 .thenReturn(PaymentProvider.ProviderResult.rejected("refund_failed"));
 
         assertThatThrownBy(() -> service.refund(PAYMENT_ID))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(ErrorCode.PAYMENT_PROVIDER_REJECTED.getCode()));
-        verifyNoInteractions(writer);
+        verify(writer).releaseRefundLease(PAYMENT_ID);
+        verify(writer, never()).completeRefund(any());
+    }
+
+    @Test
+    void refund_providerException_keepsLeaseHeld() {
+        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
+        when(provider.name()).thenReturn("mock");
+        when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))
+                .thenThrow(new IllegalStateException("provider timeout"));
+
+        assertThatThrownBy(() -> service.refund(PAYMENT_ID)).isInstanceOf(IllegalStateException.class);
+        verify(writer, never()).releaseRefundLease(any());
+        verify(writer, never()).completeRefund(any());
     }
 
     @Test
@@ -276,7 +305,8 @@ class PaymentServiceImplTest {
         Payment captured = payment(PaymentStatus.CAPTURED);
         when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(captured));
         when(provider.name()).thenReturn("mock");
-        when(provider.refund(PAYMENT_ID, AMOUNT, IDEMPOTENCY_KEY, null))
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
+        when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))
                 .thenReturn(PaymentProvider.ProviderResult.indeterminate("stripe-timeout"));
 
         assertThatThrownBy(() -> service.refund(PAYMENT_ID))
@@ -287,9 +317,59 @@ class PaymentServiceImplTest {
                     assertThat(failure.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
                 });
         assertThat(captured.getStatus()).isEqualTo(PaymentStatus.CAPTURED);
-        verifyNoInteractions(writer);
+        verify(writer, never()).completeRefund(any());
+        verify(writer, never()).releaseRefundLease(any());
     }
 
+    @Test
+    void refund_firstAttempt_neverLooksUpTheProviderState() {
+        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
+        when(repository.findCompensationAttempts(PAYMENT_ID)).thenReturn(0);
+        when(provider.name()).thenReturn("mock");
+        when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))
+                .thenReturn(PaymentProvider.ProviderResult.confirmed("mock-evt-4"));
+        when(writer.completeRefund(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.REFUNDED)));
+
+        service.refund(PAYMENT_ID);
+
+        verify(provider, never()).refundSucceeded(any(), any());
+        verify(provider).refund(PAYMENT_ID, AMOUNT, refundKey(), null);
+    }
+
+    @Test
+    void refund_indeterminateBefore_providerSaysSucceeded_completesWithoutProviderRefund() {
+        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
+        when(repository.findCompensationAttempts(PAYMENT_ID)).thenReturn(1);
+        when(provider.name()).thenReturn("mock");
+        when(provider.refundSucceeded(null, AMOUNT)).thenReturn(Optional.of(true));
+        when(writer.completeRefund(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.REFUNDED)));
+
+        PaymentResponse result = service.refund(PAYMENT_ID);
+
+        verify(provider, never()).refund(any(), any(), any(), any());
+        verify(writer).completeRefund(PAYMENT_ID);
+        verify(writer, never()).releaseRefundLease(any());
+        assertThat(result.status()).isEqualTo(PaymentStatus.REFUNDED);
+    }
+
+    @Test
+    void refund_indeterminateBefore_providerSaysNotSucceeded_retriesWithTheSameKey() {
+        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
+        when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
+        when(repository.findCompensationAttempts(PAYMENT_ID)).thenReturn(1);
+        when(provider.name()).thenReturn("mock");
+        when(provider.refundSucceeded(null, AMOUNT)).thenReturn(Optional.of(false));
+        when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))
+                .thenReturn(PaymentProvider.ProviderResult.confirmed("mock-evt-5"));
+        when(writer.completeRefund(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.REFUNDED)));
+
+        service.refund(PAYMENT_ID);
+
+        verify(provider).refund(PAYMENT_ID, AMOUNT, refundKey(), null);
+        verify(writer).completeRefund(PAYMENT_ID);
+    }
 
     @Test
     void findAllByOrderId_nullOrderId_delegatesToUnfilteredNewestFirstFinder() {
@@ -343,5 +423,9 @@ class PaymentServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(ErrorCode.PAYMENT_NOT_FOUND.getCode()));
+    }
+
+    private static String refundKey() {
+        return "comp-" + PAYMENT_ID + "-" + AMOUNT.toPlainString();
     }
 }

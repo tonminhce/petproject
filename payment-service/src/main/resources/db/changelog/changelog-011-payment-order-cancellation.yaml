@@ -1,0 +1,92 @@
+databaseChangeLog:
+
+  - changeSet:
+      id: 011-payment-order-cancellation
+      author: shop-platform
+      changes:
+        - createTable:
+            tableName: payment_order_cancellation
+            columns:
+              - column:
+                  name: order_id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_payment_order_cancellation
+                    nullable: false
+              - column:
+                  name: previous_status
+                  type: 'varchar(32)'
+              - column:
+                  name: refund_eligible
+                  type: boolean
+                  constraints:
+                    nullable: false
+              - column:
+                  name: cancelled_at
+                  type: 'timestamptz'
+              - column:
+                  name: created_at
+                  type: 'timestamptz'
+                  defaultValueComputed: now()
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: 011-payments-compensation-columns
+      author: shop-platform
+      changes:
+        - addColumn:
+            tableName: payments
+            columns:
+              - column:
+                  name: compensation_attempts
+                  type: int
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: compensation_next_attempt_at
+                  type: 'timestamptz'
+              - column:
+                  name: compensation_last_error
+                  type: 'varchar(500)'
+              - column:
+                  name: compensation_manual_review
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: refund_lease_until
+                  type: 'timestamptz'
+
+  - changeSet:
+      id: 011-payments-order-status-index
+      author: shop-platform
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - indexExists:
+                tableName: payments
+                indexName: idx_payments_order_status
+      changes:
+        - createIndex:
+            tableName: payments
+            indexName: idx_payments_order_status
+            columns:
+              - column: { name: order_id }
+              - column: { name: status }
+
+  - changeSet:
+      id: 011-payments-status-width
+      author: shop-platform
+      changes:
+        - modifyDataType:
+            tableName: payments
+            columnName: status
+            newDataType: 'varchar(32)'
+        - modifyDataType:
+            tableName: payments
+            columnName: previous_status
+            newDataType: 'varchar(32)'

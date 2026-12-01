@@ -1,5 +1,6 @@
 package com.shop.orderservice.service.impls;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.common.core.exception.BusinessException;
@@ -79,6 +80,9 @@ public class OrderServiceImpl implements OrderService {
     private final CompensationFailureService compensationFailureService;
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate cancelTransactionTemplate;
+
+    @Value("${order.cancel.sync-refund.enabled:false}")
+    private boolean syncRefundOnCancel;
 
     @Autowired
     public OrderServiceImpl(
@@ -187,6 +191,7 @@ public class OrderServiceImpl implements OrderService {
             throw BusinessException.of(ErrorCode.ORDER_INVALID_STATE, orderId);
         }
         orderStatusService.validateTransition(order.getStatus(), OrderStatus.CANCELLED);
+        OrderStatus previousStatus = order.getStatus();
 
         if (order.getStatus() == OrderStatus.PENDING) {
             List<UUID> reservationIds = orderItemRepository.findByOrderId(orderId).stream()
@@ -217,26 +222,28 @@ public class OrderServiceImpl implements OrderService {
                         order.getPromotionReservationId(), pex);
                 }
             }
-            try {
-                paymentClient.refundByOrderId(orderId);
-            } catch (Exception rex) {
-                log.error("Failed to trigger payment refund during admin cancel for order {}", orderId, rex);
+            if (syncRefundOnCancel) {
+                try {
+                    paymentClient.refundByOrderId(orderId);
+                } catch (Exception rex) {
+                    log.error("Failed to trigger payment refund during admin cancel for order {}", orderId, rex);
+                }
             }
         } else if (order.getStatus() == OrderStatus.SHIPPED && isAdmin) {
             orderReturnService.recordShippedCancellation(orderId, userId);
         }
 
         return (cancelTransactionTemplate != null)
-                ? cancelTransactionTemplate.execute(tx -> applyCancelledStatus(order))
-                : applyCancelledStatus(order);
+                ? cancelTransactionTemplate.execute(tx -> applyCancelledStatus(order, previousStatus))
+                : applyCancelledStatus(order, previousStatus);
     }
 
-    private OrderResponse applyCancelledStatus(Order order) {
+    private OrderResponse applyCancelledStatus(Order order, OrderStatus previousStatus) {
         order.setStatus(OrderStatus.CANCELLED);
         order.setCancelledAt(Instant.now());
         orderRepository.save(order);
 
-        orderEventPublisher.publishCancelled(order);
+        orderEventPublisher.publishCancelled(order, previousStatus);
         return orderMapper.toResponse(order, orderItemRepository.findByOrderId(order.getId()));
     }
 

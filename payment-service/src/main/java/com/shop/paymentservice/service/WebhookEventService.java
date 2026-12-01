@@ -157,6 +157,12 @@ public class WebhookEventService {
             applyPartialRefund(payload, payment, event);
             return;
         }
+        if (target == PaymentStatus.REFUNDED && payment.getStatus() == PaymentStatus.REFUNDED) {
+            event.setStatus(PaymentEvent.STATUS_PROCESSED);
+            writer.saveEvent(event);
+            log.info("Payment {} already REFUNDED - webhook is a no-op, no outbox event", payment.getId());
+            return;
+        }
         if (payload.amount() == null || payment.getAmount() == null
                 || payload.amount().compareTo(payment.getAmount()) != 0) {
             throw BusinessException.of(ErrorCode.AMOUNT_MISMATCH, payload.amount(), payment.getAmount());

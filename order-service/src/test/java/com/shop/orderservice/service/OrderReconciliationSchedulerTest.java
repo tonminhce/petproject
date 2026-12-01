@@ -92,7 +92,7 @@ class OrderReconciliationSchedulerTest {
         assertThat(saved.getValue().getConfirmedAt()).isNotNull();
         assertThat(saved.getValue().getCancelledAt()).isNull();
         verify(eventPublisher).publishStatusChanged(order);
-        verify(eventPublisher, never()).publishCancelled(any());
+        verify(eventPublisher, never()).publishCancelled(any(), any());
         assertThat(meterRegistry.counter("order.reconciliation.mixed").count()).isZero();
     }
 
@@ -110,7 +110,7 @@ class OrderReconciliationSchedulerTest {
         verify(orderRepository).save(saved.capture());
         assertThat(saved.getValue().getStatus()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(saved.getValue().getCancelledAt()).isNotNull();
-        verify(eventPublisher).publishCancelled(order);
+        verify(eventPublisher).publishCancelled(order, OrderStatus.PENDING);
         verify(eventPublisher, never()).publishStatusChanged(any());
         verify(promotionClient, never()).release(any());
         verify(inventoryClient, never()).release(any());
@@ -129,7 +129,7 @@ class OrderReconciliationSchedulerTest {
 
         verify(orderRepository, never()).save(any());
         verify(eventPublisher, never()).publishStatusChanged(any());
-        verify(eventPublisher, never()).publishCancelled(any());
+        verify(eventPublisher, never()).publishCancelled(any(), any());
         assertThat(meterRegistry.counter("order.reconciliation.mixed").count()).isEqualTo(1.0);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING);
     }
@@ -146,7 +146,7 @@ class OrderReconciliationSchedulerTest {
 
         verify(orderRepository, never()).save(any());
         verify(eventPublisher, never()).publishStatusChanged(any());
-        verify(eventPublisher, never()).publishCancelled(any());
+        verify(eventPublisher, never()).publishCancelled(any(), any());
         assertThat(meterRegistry.counter("order.reconciliation.mixed").count()).isEqualTo(1.0);
     }
 
@@ -162,7 +162,7 @@ class OrderReconciliationSchedulerTest {
 
         verify(orderRepository, never()).save(any());
         verify(eventPublisher, never()).publishStatusChanged(any());
-        verify(eventPublisher, never()).publishCancelled(any());
+        verify(eventPublisher, never()).publishCancelled(any(), any());
         assertThat(meterRegistry.counter("order.reconciliation.mixed").count()).isEqualTo(1.0);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING);
     }
@@ -179,7 +179,7 @@ class OrderReconciliationSchedulerTest {
 
         verify(orderRepository, never()).save(any());
         verify(eventPublisher, never()).publishStatusChanged(any());
-        verify(eventPublisher, never()).publishCancelled(any());
+        verify(eventPublisher, never()).publishCancelled(any(), any());
         assertThat(meterRegistry.counter("order.reconciliation.mixed").count()).isEqualTo(1.0);
     }
 
@@ -266,7 +266,7 @@ class OrderReconciliationSchedulerTest {
         verify(orderRepository).save(saved.capture());
         assertThat(saved.getValue().getStatus()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(saved.getValue().getCancelledAt()).isNotNull();
-        verify(eventPublisher).publishCancelled(order);
+        verify(eventPublisher).publishCancelled(order, OrderStatus.PENDING);
         verify(eventPublisher, never()).publishStatusChanged(any());
         assertThat(meterRegistry.counter("order.reconciliation.mixed").count()).isZero();
     }
@@ -279,7 +279,7 @@ class OrderReconciliationSchedulerTest {
         scheduler.reconcileStuckOrders();
 
         verify(orderRepository, never()).save(any());
-        verify(eventPublisher, never()).publishCancelled(any());
+        verify(eventPublisher, never()).publishCancelled(any(), any());
         verify(eventPublisher, never()).publishStatusChanged(any());
         assertThat(meterRegistry.counter("order.reconciliation.mixed").count()).isEqualTo(1.0);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING);
