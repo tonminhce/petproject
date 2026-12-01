@@ -18,6 +18,12 @@ public record GatewayProperties(
     List<String> corsAllowedOriginPatterns,
 
     @NotEmpty
-    List<String> publicEndpoints
+    List<String> publicEndpoints,
+
+    List<String> publicReadEndpoints
 ) {
+
+    public GatewayProperties {
+        publicReadEndpoints = publicReadEndpoints == null ? List.of() : publicReadEndpoints;
+    }
 }

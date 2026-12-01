@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class GatewaySecurityPostureValidatorTest {
 
     private GatewayProperties properties(List<String> corsPatterns) {
-        return new GatewayProperties("http://keycloak:8080/realms/ecommerce", corsPatterns, List.of("/actuator/health"));
+        return new GatewayProperties("http://keycloak:8080/realms/ecommerce", corsPatterns, List.of("/actuator/health"), List.of());
     }
 
     private TrustedProxyProperties trustedProxy(final int hops, final List<String> cidrs) {

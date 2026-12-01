@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,8 +34,30 @@ class GatewayRouteContractTest {
     private static final Pattern TYPE_DECLARATION = Pattern.compile("(?m)^(public\\s+)?(final\\s+)?(class|interface)\\s");
     private static final Pattern MAPPING = Pattern.compile("@(?:Request|Get|Post|Put|Patch|Delete)Mapping\\(([^)]*)\\)");
     private static final Pattern CONSTANT = Pattern.compile("public static final String (\\w+) = ([^;]+);");
+    private static final Pattern ANY_MAPPING = Pattern.compile("@(Request|Get|Post|Put|Patch|Delete)Mapping(?:\\(([^)]*)\\))?");
+    private static final Pattern REQUEST_METHOD = Pattern.compile("RequestMethod\\.(\\w+)");
+    private static final Map<String, String> VERB_BY_ANNOTATION = Map.of("Get", "GET", "Post", "POST", "Put", "PUT", "Patch", "PATCH", "Delete", "DELETE");
+    private static final Set<String> PUBLIC_WRITE_ALLOWLIST = Set.of(
+            "POST /api/v1/auth/sign-up",
+            "POST /api/v1/auth/login",
+            "POST /api/v1/auth/refresh",
+            "POST /api/v1/auth/logout",
+            "POST /api/v1/auth/forgot-password",
+            "POST /api/v1/auth/reset-password",
+            "POST /api/v1/webhooks/payments/{provider}",
+            "POST /api/v1/webhooks/payments/momo/ipn",
+            "POST /api/v1/webhooks/payments/vnpay/ipn",
+            "POST /api/v1/webhooks/shipping/{carrier}",
+            "POST /api/v1/carts/me/items",
+            "PUT /api/v1/carts/me/items/{cartItemId}",
+            "DELETE /api/v1/carts/me/items/{cartItemId}",
+            "DELETE /api/v1/carts/me",
+            "POST /api/v1/carts/merge",
+            "HEAD /api/v1/medias/{id}");
 
     enum SecurityClass { PUBLIC, AUTHENTICATED, ADMIN }
+
+    private static final Set<String> READ_VERBS = Set.of("GET", "HEAD");
 
     record ControllerPrefix(String prefix, String module, String file) {
 
@@ -104,6 +127,7 @@ class GatewayRouteContractTest {
     @Test
     void everyControllerPrefixHasExpectedSecurityClass() throws IOException {
         final List<String> publicEndpoints = publicEndpoints();
+        final List<String> publicReadEndpoints = publicReadEndpoints();
         final Map<String, SecurityClass> actual = new TreeMap<>();
         for (final ControllerPrefix controller : scanned()) {
             if (controller.internal()) {
@@ -111,7 +135,7 @@ class GatewayRouteContractTest {
             }
             final ServiceRoute route = routeFor(controller.matchPath())
                     .orElseThrow(() -> new AssertionError("no gateway route for " + controller.prefix()));
-            actual.put(controller.prefix(), securityClassOf(route, controller.matchPath(), publicEndpoints));
+            actual.put(controller.prefix(), securityClassOf(route, controller.matchPath(), "GET", publicEndpoints, publicReadEndpoints));
         }
 
         assertThat(actual).containsExactlyInAnyOrderEntriesOf(EXPECTED);
@@ -141,6 +165,61 @@ class GatewayRouteContractTest {
                 "/internal/inventory/reservations",
                 "/internal/products/media-references");
         assertThat(internal).allSatisfy(prefix -> assertThat(routeFor(prefix)).isEmpty());
+    }
+
+    @Test
+    void everyPublicControllerWriteIsExplicitlyAllowlisted() throws IOException {
+        final List<String> publicEndpoints = publicEndpoints();
+        final List<String> publicReadEndpoints = publicReadEndpoints();
+        final List<String> unlisted = new ArrayList<>();
+        for (final ControllerPrefix controller : scanned()) {
+            if (controller.internal()) {
+                continue;
+            }
+            final ServiceRoute route = routeFor(controller.matchPath())
+                    .orElseThrow(() -> new AssertionError("no gateway route for " + controller.prefix()));
+            for (final String key : writeKeys(controller)) {
+                final String verb = key.substring(0, key.indexOf(' '));
+                if (securityClassOf(route, controller.matchPath(), verb, publicEndpoints, publicReadEndpoints) == SecurityClass.PUBLIC
+                        && !PUBLIC_WRITE_ALLOWLIST.contains(key)) {
+                    unlisted.add(key + " in " + controller.file());
+                }
+            }
+        }
+
+        assertThat(unlisted).isEmpty();
+    }
+
+    private static List<String> writeKeys(final ControllerPrefix controller) throws IOException {
+        final Map<String, String> constants = rawConstants(repositoryRoot());
+        final String source = Files.readString(repositoryRoot().resolve(controller.file()), StandardCharsets.UTF_8);
+        final Matcher declaration = TYPE_DECLARATION.matcher(source);
+        final int typeStart = declaration.find() ? declaration.start() : source.length();
+        final Matcher mapping = ANY_MAPPING.matcher(source.substring(typeStart));
+        final List<String> keys = new ArrayList<>();
+        while (mapping.find()) {
+            final String arguments = mapping.group(2) == null ? "" : mapping.group(2);
+            final String value = mappingValue(arguments);
+            final String path = value.isEmpty() ? "" : evaluate(value, constants);
+            for (final String verb : verbsOf(mapping.group(1), arguments)) {
+                if (!verb.equals("GET")) {
+                    keys.add(verb + " " + controller.prefix() + path);
+                }
+            }
+        }
+        return keys;
+    }
+
+    private static List<String> verbsOf(final String kind, final String arguments) {
+        if (!kind.equals("Request")) {
+            return List.of(VERB_BY_ANNOTATION.get(kind));
+        }
+        final Matcher method = REQUEST_METHOD.matcher(arguments);
+        final List<String> verbs = new ArrayList<>();
+        while (method.find()) {
+            verbs.add(method.group(1));
+        }
+        return verbs.isEmpty() ? List.of("ANY") : verbs;
     }
 
     private static List<ControllerPrefix> scanned() throws IOException {
@@ -248,22 +327,33 @@ class GatewayRouteContractTest {
                 .findFirst();
     }
 
-    private static SecurityClass securityClassOf(final ServiceRoute route, final String matchPath,
-                                                 final List<String> publicEndpoints) {
+    private static SecurityClass securityClassOf(final ServiceRoute route, final String matchPath, final String verb,
+                                                 final List<String> publicEndpoints,
+                                                 final List<String> publicReadEndpoints) {
         if (route.backoffice()) {
             return SecurityClass.ADMIN;
         }
-        for (final String endpoint : publicEndpoints) {
+        if (matchesAny(matchPath, publicEndpoints)) {
+            return SecurityClass.PUBLIC;
+        }
+        if (READ_VERBS.contains(verb) && matchesAny(matchPath, publicReadEndpoints)) {
+            return SecurityClass.PUBLIC;
+        }
+        return SecurityClass.AUTHENTICATED;
+    }
+
+    private static boolean matchesAny(final String matchPath, final List<String> endpoints) {
+        for (final String endpoint : endpoints) {
             if (endpoint.endsWith("/**")) {
                 final String base = endpoint.substring(0, endpoint.length() - 3);
                 if (matchPath.equals(base) || matchPath.startsWith(base + "/")) {
-                    return SecurityClass.PUBLIC;
+                    return true;
                 }
             } else if (matchPath.equals(endpoint)) {
-                return SecurityClass.PUBLIC;
+                return true;
             }
         }
-        return SecurityClass.AUTHENTICATED;
+        return false;
     }
 
     @SuppressWarnings("unchecked")
@@ -272,6 +362,15 @@ class GatewayRouteContractTest {
             final Map<String, Object> root = new Yaml().load(in);
             final Map<String, Object> gateway = (Map<String, Object>) root.get("gateway");
             return (List<String>) gateway.get("public-endpoints");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> publicReadEndpoints() throws IOException {
+        try (InputStream in = GatewayRouteContractTest.class.getClassLoader().getResourceAsStream("application.yml")) {
+            final Map<String, Object> root = new Yaml().load(in);
+            final Map<String, Object> gateway = (Map<String, Object>) root.get("gateway");
+            return (List<String>) gateway.get("public-read-endpoints");
         }
     }
 }
