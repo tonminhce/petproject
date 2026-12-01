@@ -247,6 +247,46 @@ class WebFluxRouteTests {
                 .orElseThrow(() -> new AssertionError("filter missing: " + simpleName + " in " + filters));
     }
 
+    @Test
+    void forgedSignatureBearerOnAuthenticatedRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/backoffice/ratings/42")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.foreignKeySignedToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/backoffice/ratings.*")));
+    }
+
+    @Test
+    void unsignedAlgNoneBearerOnAuthenticatedRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/backoffice/ratings/42")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.unsignedAlgNoneToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/backoffice/ratings.*")));
+    }
+
+    @Test
+    void forgedSignatureBearerOnPublicRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/categories")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.foreignKeySignedToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/categories.*")));
+    }
+
+    @Test
+    void unsignedAlgNoneBearerOnPublicRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/categories")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.unsignedAlgNoneToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/categories.*")));
+    }
+
     @TestConfiguration
     static class WireMockProps {
 

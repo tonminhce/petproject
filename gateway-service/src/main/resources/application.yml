@@ -24,14 +24,14 @@ spring:
       server:
         webflux:
           httpclient:
-            connect-timeout: 2000
+            connect-timeout: ${GATEWAY_HTTP_CONNECT_TIMEOUT:2000}
             response-timeout: ${GATEWAY_HTTP_RESPONSE_TIMEOUT:10s}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      timeout: 500ms
+      timeout: ${GATEWAY_REDIS_TIMEOUT:500ms}
 
 shop:
   security:
