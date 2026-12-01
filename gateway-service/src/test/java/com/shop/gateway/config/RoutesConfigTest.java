@@ -26,7 +26,7 @@ class RoutesConfigTest {
 
         var routes = routeLocator.getRoutes().collectList().block();
 
-        assertThat(routes).hasSize(29);
+        assertThat(routes).hasSize(33);
         assertThat(routes).allSatisfy(route -> assertThat(route.getFilters()).hasSize(1));
     }
 
@@ -36,12 +36,12 @@ class RoutesConfigTest {
 
         var routes = routeLocator.getRoutes().collectList().block();
 
-        assertThat(routes).hasSize(29);
+        assertThat(routes).hasSize(33);
         assertThat(routes).allSatisfy(route -> assertThat(route.getFilters()).isEmpty());
     }
 
     @Test
-    void registersAllTwelveBackofficeRoutesWithTargetUris() {
+    void registersAllThirteenBackofficeRoutesWithTargetUris() {
         var routeLocator = createRoutes(new RateLimitProperties(false, 100, 200, 1, RedisOutagePolicy.FAIL_CLOSED));
 
         var routes = routeLocator.getRoutes().collectList().block();
@@ -49,7 +49,7 @@ class RoutesConfigTest {
         var backofficeRoutes = routes.stream()
                 .filter(route -> route.getId().startsWith("backoffice-"))
                 .toList();
-        assertThat(backofficeRoutes).hasSize(12);
+        assertThat(backofficeRoutes).hasSize(13);
         assertThat(backofficeRoutes)
                 .satisfiesOnlyOnce(route -> {
                     assertThat(route.getUri().toString()).isEqualTo("http://product-service:8086");
@@ -79,6 +79,26 @@ class RoutesConfigTest {
                     assertThat(route.getUri().toString()).isEqualTo("http://media-service:8083");
                     assertThat(route.getPredicate().toString()).contains("/api/v1/backoffice/medias");
                 });
+    }
+
+    @Test
+    void registersCartCategoryBrandAndBackofficeReturnRoutes() {
+        var routeLocator = createRoutes(new RateLimitProperties(false, 100, 200, 1, RedisOutagePolicy.FAIL_CLOSED));
+
+        var routes = routeLocator.getRoutes().collectList().block();
+
+        var cart = routes.stream().filter(route -> route.getId().equals("order-carts")).findFirst().orElseThrow();
+        assertThat(cart.getUri().toString()).isEqualTo("http://order-service:8084");
+        assertThat(cart.getPredicate().toString()).contains("/api/v1/carts");
+        var category = routes.stream().filter(route -> route.getId().equals("product-categories")).findFirst().orElseThrow();
+        assertThat(category.getUri().toString()).isEqualTo("http://product-service:8086");
+        assertThat(category.getPredicate().toString()).contains("/api/v1/categories");
+        var brand = routes.stream().filter(route -> route.getId().equals("product-brands")).findFirst().orElseThrow();
+        assertThat(brand.getUri().toString()).isEqualTo("http://product-service:8086");
+        assertThat(brand.getPredicate().toString()).contains("/api/v1/brands");
+        var returns = routes.stream().filter(route -> route.getId().equals("backoffice-returns")).findFirst().orElseThrow();
+        assertThat(returns.getUri().toString()).isEqualTo("http://order-service:8084");
+        assertThat(returns.getPredicate().toString()).contains("/api/v1/backoffice/returns");
     }
 
     @Test

@@ -130,7 +130,8 @@ class WebFluxRouteTests {
             "/api/v1/backoffice/notifications",
             "/api/v1/backoffice/payments",
             "/api/v1/backoffice/shipments",
-            "/api/v1/backoffice/medias"})
+            "/api/v1/backoffice/medias",
+            "/api/v1/backoffice/returns"})
     void adminTokenIsProxiedForEveryBackofficePrefix(String prefix) {
         client.get().uri(prefix + "/list")
                 .header(HttpHeaders.AUTHORIZATION, ADMIN_TOKEN)
@@ -138,6 +139,59 @@ class WebFluxRouteTests {
                 .expectStatus().isOk();
 
         WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo(prefix + "/list")));
+    }
+
+    @Test
+    void cartsWithoutTokenIs401() {
+        client.get().uri("/api/v1/carts/me")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/carts.*")));
+    }
+
+    @Test
+    void cartsMergeWithoutTokenIs401() {
+        client.post().uri("/api/v1/carts/merge")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/carts.*")));
+    }
+
+    @Test
+    void cartsWithUserTokenAreProxiedToOrderService() {
+        client.get().uri("/api/v1/carts/me")
+                .header(HttpHeaders.AUTHORIZATION, USER_TOKEN)
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/carts/me")));
+    }
+
+    @Test
+    void storefrontCategoriesAndBrandsStayPublic() {
+        client.get().uri("/api/v1/categories")
+                .exchange()
+                .expectStatus().isOk();
+        client.get().uri("/api/v1/brands/1")
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/categories")));
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/brands/1")));
+    }
+
+    @Test
+    void userTokenOnBackofficeReturnsIs403Envelope() {
+        client.get().uri("/api/v1/backoffice/returns")
+                .header(HttpHeaders.AUTHORIZATION, USER_TOKEN)
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("ERR-0403-A");
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/backoffice/returns.*")));
     }
 
     @Test
