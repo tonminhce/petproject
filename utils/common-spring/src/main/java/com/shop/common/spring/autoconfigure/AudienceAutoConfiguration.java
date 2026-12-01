@@ -9,9 +9,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 @AutoConfiguration
-@EnableConfigurationProperties({AudienceProperties.class, AudienceSecurityProperties.class})
+@EnableConfigurationProperties(AudienceProperties.class)
 public class AudienceAutoConfiguration {
 
     @Bean
@@ -20,12 +21,17 @@ public class AudienceAutoConfiguration {
         return new AudienceBoundaryEnvironmentCustomiser();
     }
 
-    @Bean
-    @ConditionalOnMissingBean
+    @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "shop.security", name = "enabled", havingValue = "true",
             matchIfMissing = true)
-    public AudienceBoundary audienceBoundary(AudienceSecurityProperties security,
-                                              AudienceProperties audience) {
-        return new AudienceBoundary(security.expectedClientIds(), audience.allowedAudiences());
+    @EnableConfigurationProperties(AudienceSecurityProperties.class)
+    static class EnabledAudienceConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        public AudienceBoundary audienceBoundary(AudienceSecurityProperties security,
+                                                  AudienceProperties audience) {
+            return new AudienceBoundary(security.expectedClientIds(), audience.allowedAudiences());
+        }
     }
 }
