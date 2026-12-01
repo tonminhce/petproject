@@ -74,7 +74,7 @@ class GatewayRouteContractTest {
             entry("/api/v1/backoffice/shipments", SecurityClass.ADMIN),
             entry("/api/v1/backoffice/tax-classes", SecurityClass.ADMIN),
             entry("/api/v1/backoffice/tax-rates", SecurityClass.ADMIN),
-            entry("/api/v1/carts", SecurityClass.AUTHENTICATED),
+            entry("/api/v1/carts", SecurityClass.PUBLIC),
             entry("/api/v1/favourites", SecurityClass.AUTHENTICATED),
             entry("/api/v1/inventory", SecurityClass.AUTHENTICATED),
             entry("/api/v1/orders", SecurityClass.AUTHENTICATED),
