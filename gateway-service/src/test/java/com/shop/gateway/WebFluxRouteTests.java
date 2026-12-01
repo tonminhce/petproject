@@ -27,6 +27,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -107,6 +108,34 @@ class WebFluxRouteTests {
                 .expectStatus().isOk();
 
         WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/backoffice/ratings/42")));
+    }
+
+    @Test
+    void anonymousRatingReadIsProxied() {
+        client.get().uri("/api/v1/ratings/42")
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/ratings/42")));
+    }
+
+    @Test
+    void anonymousRatingWriteIsRejectedBeforeProxying() {
+        client.post().uri("/api/v1/ratings")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/ratings.*")));
+    }
+
+    @Test
+    void authenticatedRatingWriteIsProxied() {
+        client.post().uri("/api/v1/ratings")
+                .header(HttpHeaders.AUTHORIZATION, USER_TOKEN)
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, postRequestedFor(urlEqualTo("/api/v1/ratings")));
     }
 
     @Test

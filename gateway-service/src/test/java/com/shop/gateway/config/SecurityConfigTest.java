@@ -17,7 +17,8 @@ class SecurityConfigTest {
         var properties = new GatewayProperties(
                 "http://localhost:9999/realms/test",
                 List.of("http://localhost:3000"),
-                List.of("/api/v1/products"));
+                List.of("/api/v1/products"),
+                List.of());
         var filter = new SecurityConfig(properties).corsWebFilter();
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(
                         "http://gateway.local/api/v1/products")

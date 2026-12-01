@@ -63,13 +63,14 @@ gateway:
     - /api/v1/brands/**
     - /api/v1/search
     - /api/v1/search/**
-    - /api/v1/ratings
-    - /api/v1/ratings/**
     - /api/v1/medias
     - /api/v1/medias/**
     - /api/v1/carts
     - /api/v1/carts/**
     - /api/v1/orders/track
+  public-read-endpoints:
+    - /api/v1/ratings
+    - /api/v1/ratings/**
   trusted-proxy:
     cidrs: ${GATEWAY_TRUSTED_PROXY_CIDRS:}
     hops: ${GATEWAY_TRUSTED_PROXY_HOPS:0}
