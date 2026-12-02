@@ -72,13 +72,13 @@ public class CampaignReservationServiceImpl implements CampaignReservationServic
         BigDecimal discount = DiscountCalculator.compute(
             campaign.getDiscountType(), campaign.getDiscountValue(), request.orderAmount());
 
+        if (campaignRepository.claimQuota(campaign.getId(), discount) == 0) {
+            throw BusinessException.of(ErrorCode.BUDGET_EXHAUSTED, campaign.getCode());
+        }
         if (campaign.getPerUserLimit() > 0
                 && campaignUserUsageRepository.claimQuota(
                     campaign.getId(), request.userId(), campaign.getPerUserLimit()) == 0) {
             throw BusinessException.of(ErrorCode.PER_USER_LIMIT_EXCEEDED, request.userId());
-        }
-        if (campaignRepository.claimQuota(campaign.getId(), discount) == 0) {
-            throw BusinessException.of(ErrorCode.BUDGET_EXHAUSTED, campaign.getCode());
         }
 
         CouponUsageReservation reservation = CouponUsageReservation.builder()
@@ -93,9 +93,8 @@ public class CampaignReservationServiceImpl implements CampaignReservationServic
             .build();
         CouponUsageReservation saved;
         try {
-            saved = reservationRepository.save(reservation);
+            saved = reservationRepository.saveAndFlush(reservation);
         } catch (org.springframework.dao.DataIntegrityViolationException ex) {
-
             log.info("Concurrent coupon reservation for order {} rejected by uk_cur_order_id",
                     request.orderId());
             throw BusinessException.of(ErrorCode.PROMOTION_DUPLICATE_REQUEST, request.orderId());
@@ -138,6 +137,10 @@ public class CampaignReservationServiceImpl implements CampaignReservationServic
         }
         if (reservation.getStatus() != UsageStatus.PENDING) {
             throw BusinessException.of(ErrorCode.PROMOTION_RESERVATION_INVALID_STATE, id);
+        }
+        if (!reservation.getExpiresAt().isAfter(clock.instant())) {
+            log.info("Reservation {} expired before release; the expiry sweep returns its quota", id);
+            return;
         }
         Campaign campaign = loadCampaign(reservation);
         reservation.setStatus(UsageStatus.RELEASED);
