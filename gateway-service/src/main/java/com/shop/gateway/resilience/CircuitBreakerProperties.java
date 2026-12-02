@@ -18,12 +18,16 @@ public record CircuitBreakerProperties(
         @DefaultValue("20") @Positive int minimumNumberOfCalls,
         @DefaultValue("10s") Duration waitDurationInOpenState,
         @DefaultValue("5") @Positive int permittedCallsInHalfOpenState,
-        @DefaultValue("2s") Duration slowCallDurationThreshold
+        @DefaultValue("2s") Duration slowCallDurationThreshold,
+        @DefaultValue("10s") Duration maxWaitDurationInHalfOpenState
 ) {
 
     public CircuitBreakerProperties {
         if (minimumNumberOfCalls > slidingWindowSize) {
             throw new IllegalArgumentException("minimumNumberOfCalls must be <= slidingWindowSize");
+        }
+        if (maxWaitDurationInHalfOpenState == null || !maxWaitDurationInHalfOpenState.isPositive()) {
+            throw new IllegalArgumentException("maxWaitDurationInHalfOpenState must be positive");
         }
     }
 }

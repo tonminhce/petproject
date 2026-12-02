@@ -7,6 +7,7 @@ import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
 
 import java.security.KeyPair;
@@ -24,6 +25,7 @@ public final class TestKeys {
     public static final String JWKS_PATH = "/realms/test/protocol/openid-connect/certs";
 
     private static final KeyPair KEY_PAIR = generate();
+    private static final KeyPair FOREIGN_KEY_PAIR = generate();
 
     private TestKeys() {
     }
@@ -50,6 +52,29 @@ public final class TestKeys {
                 .claim("azp", "ecommerce-client")
                 .build();
         return signed(key, claims);
+    }
+
+    public static String foreignKeySignedToken(final String issuer, final List<String> realmRoles) {
+        final var foreign = new RSAKey.Builder((RSAPublicKey) FOREIGN_KEY_PAIR.getPublic())
+                .privateKey((RSAPrivateKey) FOREIGN_KEY_PAIR.getPrivate())
+                .keyID("test-key")
+                .build();
+        return signed(foreign, userClaims(issuer, realmRoles));
+    }
+
+    public static String unsignedAlgNoneToken(final String issuer, final List<String> realmRoles) {
+        return new PlainJWT(userClaims(issuer, realmRoles)).serialize();
+    }
+
+    private static JWTClaimsSet userClaims(final String issuer, final List<String> realmRoles) {
+        return new JWTClaimsSet.Builder()
+                .subject("11111111-1111-1111-1111-111111111111")
+                .issuer(issuer)
+                .issueTime(Date.from(Instant.now()))
+                .expirationTime(Date.from(Instant.now().plusSeconds(3600)))
+                .claim("realm_access", Map.of("roles", realmRoles))
+                .claim("azp", "ecommerce-client")
+                .build();
     }
 
     public static String oidcConfigurationJson(String issuer, String jwksUri) {

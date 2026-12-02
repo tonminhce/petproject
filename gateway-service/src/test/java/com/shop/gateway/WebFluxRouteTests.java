@@ -27,6 +27,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -110,6 +111,34 @@ class WebFluxRouteTests {
     }
 
     @Test
+    void anonymousRatingReadIsProxied() {
+        client.get().uri("/api/v1/ratings/42")
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/ratings/42")));
+    }
+
+    @Test
+    void anonymousRatingWriteIsRejectedBeforeProxying() {
+        client.post().uri("/api/v1/ratings")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/ratings.*")));
+    }
+
+    @Test
+    void authenticatedRatingWriteIsProxied() {
+        client.post().uri("/api/v1/ratings")
+                .header(HttpHeaders.AUTHORIZATION, USER_TOKEN)
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, postRequestedFor(urlEqualTo("/api/v1/ratings")));
+    }
+
+    @Test
     void invalidTokenIs401() {
         client.get().uri("/api/v1/backoffice/ratings")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt")
@@ -130,7 +159,8 @@ class WebFluxRouteTests {
             "/api/v1/backoffice/notifications",
             "/api/v1/backoffice/payments",
             "/api/v1/backoffice/shipments",
-            "/api/v1/backoffice/medias"})
+            "/api/v1/backoffice/medias",
+            "/api/v1/backoffice/returns"})
     void adminTokenIsProxiedForEveryBackofficePrefix(String prefix) {
         client.get().uri(prefix + "/list")
                 .header(HttpHeaders.AUTHORIZATION, ADMIN_TOKEN)
@@ -138,6 +168,61 @@ class WebFluxRouteTests {
                 .expectStatus().isOk();
 
         WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo(prefix + "/list")));
+    }
+
+    @Test
+    void guestCartWithoutTokenIsProxiedToOrderService() {
+        client.get().uri("/api/v1/carts/me")
+                .header("X-Guest-Cart-Id", "guest-1")
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/carts/me")));
+    }
+
+    @Test
+    void cartWithInvalidTokenIs401() {
+        client.post().uri("/api/v1/carts/merge")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/carts.*")));
+    }
+
+    @Test
+    void cartsWithUserTokenAreProxiedToOrderService() {
+        client.get().uri("/api/v1/carts/me")
+                .header(HttpHeaders.AUTHORIZATION, USER_TOKEN)
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/carts/me")));
+    }
+
+    @Test
+    void storefrontCategoriesAndBrandsStayPublic() {
+        client.get().uri("/api/v1/categories")
+                .exchange()
+                .expectStatus().isOk();
+        client.get().uri("/api/v1/brands/1")
+                .exchange()
+                .expectStatus().isOk();
+
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/categories")));
+        WIRE_MOCK.verify(1, getRequestedFor(urlEqualTo("/api/v1/brands/1")));
+    }
+
+    @Test
+    void userTokenOnBackofficeReturnsIs403Envelope() {
+        client.get().uri("/api/v1/backoffice/returns")
+                .header(HttpHeaders.AUTHORIZATION, USER_TOKEN)
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("ERR-0403-A");
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/backoffice/returns.*")));
     }
 
     @Test
@@ -189,6 +274,46 @@ class WebFluxRouteTests {
                 .mapToInt(entry -> Integer.parseInt(entry.substring(entry.indexOf(':') + 1)))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("filter missing: " + simpleName + " in " + filters));
+    }
+
+    @Test
+    void forgedSignatureBearerOnAuthenticatedRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/backoffice/ratings/42")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.foreignKeySignedToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/backoffice/ratings.*")));
+    }
+
+    @Test
+    void unsignedAlgNoneBearerOnAuthenticatedRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/backoffice/ratings/42")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.unsignedAlgNoneToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/backoffice/ratings.*")));
+    }
+
+    @Test
+    void forgedSignatureBearerOnPublicRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/categories")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.foreignKeySignedToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/categories.*")));
+    }
+
+    @Test
+    void unsignedAlgNoneBearerOnPublicRouteIs401AndNeverReachesDownstream() {
+        client.get().uri("/api/v1/categories")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestKeys.unsignedAlgNoneToken(ISSUER, List.of("ADMIN")))
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        WIRE_MOCK.verify(0, anyRequestedFor(urlMatching("/api/v1/categories.*")));
     }
 
     @TestConfiguration

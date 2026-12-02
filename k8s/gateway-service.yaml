@@ -1,3 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-trusted-proxy
+  namespace: shop-system
+data:
+  cidrs: "10.244.0.0/16"
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,6 +37,8 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            - containerPort: 8081
+              name: management
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: prod
@@ -40,6 +50,15 @@ spec:
               value: "6379"
             - name: CORS_ALLOWED_ORIGIN_PATTERNS
               value: "https://shop.example.com"
+            - name: GATEWAY_TRUSTED_PROXY_CIDRS
+              valueFrom:
+                configMapKeyRef:
+                  name: gateway-trusted-proxy
+                  key: cidrs
+            - name: GATEWAY_TRUSTED_PROXY_HOPS
+              value: "1"
+            - name: GATEWAY_EDGE_REQUIRE_TRUSTED_PROXY
+              value: "true"
           resources:
             requests:
               cpu: 500m
@@ -56,7 +75,7 @@ spec:
           startupProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: 8080
+              port: 8081
             initialDelaySeconds: 10
             periodSeconds: 5
             timeoutSeconds: 3
@@ -64,7 +83,7 @@ spec:
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: 8080
+              port: 8081
             initialDelaySeconds: 30
             periodSeconds: 10
             timeoutSeconds: 3
@@ -72,7 +91,7 @@ spec:
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: 8080
+              port: 8081
             initialDelaySeconds: 20
             periodSeconds: 5
             timeoutSeconds: 3
@@ -91,6 +110,37 @@ spec:
     - name: http
       port: 8080
       targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-service-ingress
+  namespace: shop-system
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8081
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -111,3 +161,19 @@ spec:
         target:
           type: Utilization
           averageUtilization: 75
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: gateway-service
+  namespace: shop-system
+  labels:
+    app.kubernetes.io/part-of: ecommerce-platform
+spec:
+  selector:
+    matchLabels:
+      app: gateway-service
+  podMetricsEndpoints:
+    - port: management
+      path: /actuator/prometheus
+      interval: 30s

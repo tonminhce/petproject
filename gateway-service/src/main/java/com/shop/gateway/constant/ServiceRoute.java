@@ -14,8 +14,11 @@ public enum ServiceRoute {
     INVENTORY("inventory-service", "inventory", "inventory-service", 8082),
     MEDIA("media-service", "medias", "media-service", 8083),
     ORDER("order-service", "orders", "order-service", 8084),
+    CART("order-carts", "carts", "order-service", 8084),
     PAYMENT("payment-service", "payments", "payment-service", 8085),
     PRODUCT("product-service", "products", "product-service", 8086),
+    CATEGORY("product-categories", "categories", "product-service", 8086),
+    BRAND("product-brands", "brands", "product-service", 8086),
     SHIPPING("shipping-service", "shipping", "shipping-service", 8087),
     PAYMENT_WEBHOOK("payment-webhooks", "webhooks/payments", "payment-service", 8085),
     SHIPPING_WEBHOOK("shipping-webhooks", "webhooks/shipping", "shipping-service", 8087),
@@ -36,7 +39,8 @@ public enum ServiceRoute {
     BACKOFFICE_NOTIFICATIONS("backoffice-notifications", "backoffice/notifications", "notification-service", 8090),
     BACKOFFICE_PAYMENTS("backoffice-payments", "backoffice/payments", "payment-service", 8085),
     BACKOFFICE_SHIPMENTS("backoffice-shipments", "backoffice/shipments", "shipping-service", 8087),
-    BACKOFFICE_MEDIAS("backoffice-medias", "backoffice/medias", "media-service", 8083);
+    BACKOFFICE_MEDIAS("backoffice-medias", "backoffice/medias", "media-service", 8083),
+    BACKOFFICE_RETURNS("backoffice-returns", "backoffice/returns", "order-service", 8084);
 
     private static final String BACKOFFICE_RESOURCE_PREFIX = "backoffice/";
 

@@ -20,18 +20,21 @@ public class GatewaySecurityPostureValidator {
     private final AdminIpAllowlistProperties adminIpAllowlistProperties;
     private final String forwardHeadersStrategy;
     private final boolean requireAdminIpAllowlist;
+    private final boolean requireTrustedProxy;
 
     public GatewaySecurityPostureValidator(
             GatewayProperties gatewayProperties,
             TrustedProxyProperties trustedProxyProperties,
             AdminIpAllowlistProperties adminIpAllowlistProperties,
             @Value("${server.forward-headers-strategy:none}") String forwardHeadersStrategy,
-            @Value("${gateway.admin-ip-allowlist.required:false}") boolean requireAdminIpAllowlist) {
+            @Value("${gateway.admin-ip-allowlist.required:false}") boolean requireAdminIpAllowlist,
+            @Value("${gateway.edge.require-trusted-proxy:false}") boolean requireTrustedProxy) {
         this.gatewayProperties = gatewayProperties;
         this.trustedProxyProperties = trustedProxyProperties;
         this.adminIpAllowlistProperties = adminIpAllowlistProperties;
         this.forwardHeadersStrategy = forwardHeadersStrategy;
         this.requireAdminIpAllowlist = requireAdminIpAllowlist;
+        this.requireTrustedProxy = requireTrustedProxy;
     }
 
     @EventListener(ContextRefreshedEvent.class)
@@ -84,6 +87,14 @@ public class GatewaySecurityPostureValidator {
         }
         final int hops = trustedProxyProperties.hops();
         final List<String> cidrs = trustedProxyProperties.cidrs();
+        if (requireTrustedProxy && (hops < 1 || cidrs.isEmpty())) {
+            throw new IllegalStateException(
+                    "gateway.edge.require-trusted-proxy is true but gateway.trusted-proxy.hops is " + hops
+                    + " and gateway.trusted-proxy.cidrs has " + cidrs.size() + " entr(y|ies). Without a "
+                    + "trusted proxy the edge meters every client by the proxy address and all clients "
+                    + "share one bucket. Set GATEWAY_TRUSTED_PROXY_CIDRS to the ingress controller CIDR "
+                    + "and GATEWAY_TRUSTED_PROXY_HOPS=1.");
+        }
         if (hops > 0 && cidrs.isEmpty()) {
             throw new IllegalStateException(
                     "gateway.trusted-proxy.hops is " + hops + " while gateway.trusted-proxy.cidrs is empty. "

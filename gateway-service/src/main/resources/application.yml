@@ -19,11 +19,19 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: ${JWT_ISSUER_URI:http://keycloak:8080/realms/ecommerce}
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: ${GATEWAY_HTTP_CONNECT_TIMEOUT:2000}
+            response-timeout: ${GATEWAY_HTTP_RESPONSE_TIMEOUT:10s}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+      timeout: ${GATEWAY_REDIS_TIMEOUT:500ms}
 
 shop:
   security:
@@ -37,10 +45,6 @@ gateway:
   cors-allowed-origin-patterns:
     - ${CORS_ALLOWED_ORIGIN_PATTERNS:?CORS_ALLOWED_ORIGIN_PATTERNS must be set explicitly}
   public-endpoints:
-    - /actuator/health
-    - /actuator/health/**
-    - /actuator/info
-    - /actuator/prometheus
     - /v3/api-docs/**
     - /swagger-ui/**
     - /webjars/**
@@ -55,16 +59,19 @@ gateway:
     - /api/v1/brands/**
     - /api/v1/search
     - /api/v1/search/**
-    - /api/v1/ratings
-    - /api/v1/ratings/**
     - /api/v1/medias
     - /api/v1/medias/**
     - /api/v1/carts
     - /api/v1/carts/**
     - /api/v1/orders/track
+  public-read-endpoints:
+    - /api/v1/ratings
+    - /api/v1/ratings/**
   trusted-proxy:
     cidrs: ${GATEWAY_TRUSTED_PROXY_CIDRS:}
     hops: ${GATEWAY_TRUSTED_PROXY_HOPS:0}
+  edge:
+    require-trusted-proxy: ${GATEWAY_EDGE_REQUIRE_TRUSTED_PROXY:false}
   rate-limit:
     enabled: ${GATEWAY_RATE_LIMIT_ENABLED:true}
     replenish-rate: ${GATEWAY_RATE_LIMIT_REPLENISH_RATE:100}
@@ -95,6 +102,7 @@ gateway:
       wait-duration-in-open-state: ${GATEWAY_CIRCUIT_BREAKER_WAIT_DURATION_IN_OPEN_STATE:10s}
       permitted-calls-in-half-open-state: ${GATEWAY_CIRCUIT_BREAKER_PERMITTED_CALLS_IN_HALF_OPEN_STATE:5}
       slow-call-duration-threshold: ${GATEWAY_CIRCUIT_BREAKER_SLOW_CALL_DURATION_THRESHOLD:2s}
+      max-wait-duration-in-half-open-state: ${GATEWAY_CIRCUIT_BREAKER_MAX_WAIT_DURATION_IN_HALF_OPEN_STATE:10s}
     bulkhead:
       enabled: ${GATEWAY_BULKHEAD_ENABLED:true}
       max-concurrent-calls: ${GATEWAY_BULKHEAD_MAX_CONCURRENT_CALLS:200}
@@ -105,6 +113,8 @@ gateway:
     overrides: {}
 
 management:
+  server:
+    port: ${GATEWAY_MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:

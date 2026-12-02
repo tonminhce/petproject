@@ -32,6 +32,7 @@ public final class AdminIpAllowlistFilter implements GlobalFilter, Ordered {
             "/api/v1/search",
             "/api/v1/ratings",
             "/api/v1/medias",
+            "/api/v1/carts",
             "/api/v1/auth");
 
     private final AdminIpAllowlistProperties properties;

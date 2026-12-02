@@ -90,7 +90,7 @@ class GatewayRateLimitContextTest {
     void everyBackendRouteHasRateLimiterFilter() {
         var routes = routeLocator.getRoutes().collectList().block();
 
-        assertThat(routes).hasSize(29);
+        assertThat(routes).hasSize(33);
         assertThat(routes).allSatisfy(route -> assertThat(route.getFilters()).hasSize(1));
     }
 }

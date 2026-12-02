@@ -22,15 +22,19 @@ public final class RateLimitKeyResolver implements KeyResolver {
 
     @Override
     public Mono<String> resolve(final ServerWebExchange exchange) {
-        return exchange.getPrincipal()
-                .filter(this::isUsableAuthentication)
-                .map(Principal::getName)
-                .filter(name -> name != null && !name.isBlank())
+        return authenticatedSubject(exchange)
                 .map(name -> USER_KEY_PREFIX + name)
                 .switchIfEmpty(Mono.defer(() -> resolveIpKey(exchange)));
     }
 
-    private boolean isUsableAuthentication(final Principal principal) {
+    public static Mono<String> authenticatedSubject(final ServerWebExchange exchange) {
+        return exchange.getPrincipal()
+                .filter(RateLimitKeyResolver::isUsableAuthentication)
+                .map(Principal::getName)
+                .filter(name -> name != null && !name.isBlank());
+    }
+
+    private static boolean isUsableAuthentication(final Principal principal) {
         if (principal instanceof AnonymousAuthenticationToken) {
             return false;
         }

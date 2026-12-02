@@ -3,9 +3,13 @@ package com.shop.gateway.resilience;
 import com.shop.gateway.filter.FilterOrder;
 import com.shop.gateway.filter.GatewayErrorResponseWriter;
 import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.reactor.bulkhead.operator.BulkheadOperator;
+import io.github.resilience4j.reactor.circuitbreaker.operator.CircuitBreakerOperator;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.route.Route;
@@ -13,8 +17,6 @@ import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.Ordered;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
-
-import java.util.concurrent.TimeUnit;
 
 public final class DownstreamResilienceFilter implements GlobalFilter, Ordered {
 
@@ -44,19 +46,12 @@ public final class DownstreamResilienceFilter implements GlobalFilter, Ordered {
         final String bucket = bucketName(exchange);
         final CircuitBreaker breaker = circuitBreakerRegistry.circuitBreaker(bucket);
         final Bulkhead bulkhead = bulkheadRegistry.bulkhead(bucket);
-        return Mono.defer(() -> {
-            if (circuitBreakerProperties.enabled() && !breaker.tryAcquirePermission()) {
-                return errorResponseWriter.writeServiceUnavailable(exchange, retryAfterSeconds());
-            }
-            if (bulkheadProperties.enabled() && !bulkhead.tryAcquirePermission()) {
-                return errorResponseWriter.writeRateLimited(exchange, BULKHEAD_RETRY_AFTER_SECONDS);
-            }
-            final long startedAt = System.nanoTime();
-            return chain.filter(exchange)
-                    .doOnSuccess(ignored -> recordOutcome(breaker, startedAt, exchange))
-                    .doOnError(error -> recordFailure(breaker, startedAt, error))
-                    .doFinally(signal -> release(bulkhead));
-        });
+        return Mono.defer(() -> guarded(exchange, chain, breaker, bulkhead))
+                .onErrorResume(CallNotPermittedException.class,
+                        ignored -> errorResponseWriter.writeServiceUnavailable(exchange, retryAfterSeconds()))
+                .onErrorResume(BulkheadFullException.class,
+                        ignored -> errorResponseWriter.writeRateLimited(exchange, BULKHEAD_RETRY_AFTER_SECONDS))
+                .onErrorResume(DownstreamServerErrorException.class, ignored -> Mono.empty());
     }
 
     @Override
@@ -64,34 +59,29 @@ public final class DownstreamResilienceFilter implements GlobalFilter, Ordered {
         return FilterOrder.DOWNSTREAM_RESILIENCE;
     }
 
+    private Mono<Void> guarded(final ServerWebExchange exchange, final GatewayFilterChain chain,
+                               final CircuitBreaker breaker, final Bulkhead bulkhead) {
+        Mono<Void> call = Mono.defer(() -> chain.filter(exchange)).then(Mono.defer(() -> downstreamOutcome(exchange)));
+        if (bulkheadProperties.enabled()) {
+            call = call.transform(BulkheadOperator.of(bulkhead));
+        }
+        if (circuitBreakerProperties.enabled()) {
+            call = call.transform(CircuitBreakerOperator.of(breaker));
+        }
+        return call;
+    }
+
+    private Mono<Void> downstreamOutcome(final ServerWebExchange exchange) {
+        final var status = exchange.getResponse().getStatusCode();
+        if (status != null && status.is5xxServerError()) {
+            return Mono.error(new DownstreamServerErrorException("downstream responded with " + status));
+        }
+        return Mono.empty();
+    }
+
     private String bucketName(final ServerWebExchange exchange) {
         final Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
         return route == null ? UNROUTED_BUCKET : route.getId();
-    }
-
-    private void recordOutcome(final CircuitBreaker breaker, final long startedAt,
-                               final ServerWebExchange exchange) {
-        final var status = exchange.getResponse().getStatusCode();
-        if (status != null && status.is5xxServerError()) {
-            breaker.onError(elapsedNanos(startedAt), TimeUnit.NANOSECONDS,
-                    new DownstreamServerErrorException("downstream responded with " + status));
-            return;
-        }
-        breaker.onSuccess(elapsedNanos(startedAt), TimeUnit.NANOSECONDS);
-    }
-
-    private void recordFailure(final CircuitBreaker breaker, final long startedAt, final Throwable error) {
-        breaker.onError(elapsedNanos(startedAt), TimeUnit.NANOSECONDS, error);
-    }
-
-    private void release(final Bulkhead bulkhead) {
-        if (bulkheadProperties.enabled()) {
-            bulkhead.onComplete();
-        }
-    }
-
-    private long elapsedNanos(final long startedAt) {
-        return System.nanoTime() - startedAt;
     }
 
     private int retryAfterSeconds() {

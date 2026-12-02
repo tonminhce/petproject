@@ -4,6 +4,7 @@ import com.shop.common.core.exception.ErrorCode;
 import com.shop.gateway.constant.ServiceRoute;
 import com.shop.gateway.ratelimit.EdgeRateLimitDecision;
 import com.shop.gateway.ratelimit.EdgeRateLimiter;
+import com.shop.gateway.ratelimit.RateLimitKeyResolver;
 import com.shop.gateway.ratelimit.RateLimitOutageGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,8 @@ import java.util.List;
 public final class RateLimitFilter implements GlobalFilter, Ordered {
 
     static final String REMAINING_HEADER = RateLimitHeaders.REMAINING;
+
+    private static final String USER_KEY_PREFIX = "user:";
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitFilter.class);
 
@@ -60,12 +63,18 @@ public final class RateLimitFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
-        final String clientIp = clientIpResolver.resolve(exchange);
         final int requestsPerMinute = scope == Scope.BACKOFFICE
                 ? properties.backofficeRequestsPerMinute()
                 : properties.searchRequestsPerMinute();
-        return rateLimiter.acquire(scope.name(), clientIp, requestsPerMinute)
-                .flatMap(decision -> applyDecision(exchange, chain, decision, rawPath, requestsPerMinute));
+        return clientKey(exchange)
+                .flatMap(clientKey -> rateLimiter.acquire(scope.name(), clientKey, requestsPerMinute)
+                        .flatMap(decision -> applyDecision(exchange, chain, decision, rawPath, requestsPerMinute)));
+    }
+
+    private Mono<String> clientKey(final ServerWebExchange exchange) {
+        return RateLimitKeyResolver.authenticatedSubject(exchange)
+                .map(subject -> USER_KEY_PREFIX + subject)
+                .switchIfEmpty(Mono.fromSupplier(() -> clientIpResolver.resolve(exchange)));
     }
 
     private Mono<Void> applyDecision(final ServerWebExchange exchange,

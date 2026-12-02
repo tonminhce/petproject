@@ -238,7 +238,7 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *hc-defaults
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health > /dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health > /dev/null 2>&1 || exit 1"]
     networks:
       - ecommerce-network
 

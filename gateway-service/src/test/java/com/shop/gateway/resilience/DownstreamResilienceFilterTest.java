@@ -37,7 +37,7 @@ class DownstreamResilienceFilterTest {
     }
 
     private CircuitBreakerProperties breakerProperties() {
-        return new CircuitBreakerProperties(true, 50, 4, 4, Duration.ofMillis(200), 1, Duration.ofSeconds(5));
+        return new CircuitBreakerProperties(true, 50, 4, 4, Duration.ofMillis(200), 1, Duration.ofSeconds(5), Duration.ofSeconds(10));
     }
 
     private BulkheadProperties bulkheadProperties(final int maxConcurrentCalls) {

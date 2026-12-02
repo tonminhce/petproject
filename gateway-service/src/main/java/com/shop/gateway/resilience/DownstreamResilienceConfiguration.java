@@ -2,6 +2,7 @@ package com.shop.gateway.resilience;
 
 import com.shop.gateway.filter.GatewayErrorResponseWriter;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -24,6 +25,8 @@ public class DownstreamResilienceConfiguration {
                 .minimumNumberOfCalls(properties.minimumNumberOfCalls())
                 .waitDurationInOpenState(properties.waitDurationInOpenState())
                 .permittedNumberOfCallsInHalfOpenState(properties.permittedCallsInHalfOpenState())
+                .maxWaitDurationInHalfOpenState(properties.maxWaitDurationInHalfOpenState())
+                .ignoreExceptions(BulkheadFullException.class)
                 .build();
     }
 

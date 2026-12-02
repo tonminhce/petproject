@@ -28,16 +28,56 @@ class ClientIpResolverTest {
     }
 
     @Test
-    void trustedProxyPeerMayDeclareTheClientAddress() {
+    void trustedProxyPeerDeclaresTheRightmostUntrustedClientAddress() {
         assertThat(resolver.resolve(exchange("10.0.0.1", "203.0.113.7, 70.41.3.18, 10.0.0.1")))
+                .isEqualTo("70.41.3.18");
+    }
+
+    @Test
+    void spoofedLeftmostEntriesAreNotSelected() {
+        assertThat(resolver.resolve(exchange("10.0.0.1", "198.51.100.66, 203.0.113.7")))
+                .isEqualTo("203.0.113.7");
+    }
+
+    @Test
+    void trustedProxyHopsSkipTrustedEntriesFromTheRight() {
+        var twoHopResolver = resolver(List.of("10.0.0.0/8"), 2);
+        assertThat(twoHopResolver.resolve(exchange("10.0.0.1", "203.0.113.7, 10.0.0.2")))
+                .isEqualTo("203.0.113.7");
+    }
+
+    @Test
+    void hopLimitStopsAtTheFirstUntrustedEntry() {
+        var twoHopResolver = resolver(List.of("10.0.0.0/8"), 2);
+        assertThat(twoHopResolver.resolve(exchange("10.0.0.1", "203.0.113.7, 70.41.3.18")))
+                .isEqualTo("70.41.3.18");
+    }
+
+    @Test
+    void chainOfOnlyTrustedEntriesFallsBackToThePeerAddress() {
+        assertThat(resolver.resolve(exchange("10.0.0.1", "10.0.0.5")))
                 .isEqualTo("10.0.0.1");
     }
 
     @Test
-    void trustedProxyPeerSelectsTheEntryOfTheConfiguredHop() {
-        var twoHopResolver = resolver(List.of("10.0.0.0/8"), 2);
-        assertThat(twoHopResolver.resolve(exchange("10.0.0.1", "203.0.113.7, 70.41.3.18")))
-                .isEqualTo("203.0.113.7");
+    void ipv6TrustedProxyMayDeclareAnIpv6ClientAddress() {
+        var ipv6Resolver = resolver(List.of("2001:db8::/32"), 1);
+        assertThat(ipv6Resolver.resolve(exchange("2001:db8::1", "2600:1f18::5")))
+                .isEqualTo("2600:1f18:0:0:0:0:0:5");
+    }
+
+    @Test
+    void forgedIpv6ForwardedHeaderFromAnUntrustedIpv6PeerIsIgnored() {
+        var ipv6Resolver = resolver(List.of("2001:db8::/32"), 1);
+        assertThat(ipv6Resolver.resolve(exchange("2600:1f18::9", "2001:db8::7")))
+                .isEqualTo("2600:1f18:0:0:0:0:0:9");
+    }
+
+    @Test
+    void ipv6ClientBehindIpv4TrustedProxyIsResolvedAsLiteral() {
+        var ipv6Resolver = resolver(List.of("10.0.0.0/8"), 1);
+        assertThat(ipv6Resolver.resolve(exchange("10.0.0.1", "2600:1f18::5")))
+                .isEqualTo("2600:1f18:0:0:0:0:0:5");
     }
 
     @Test

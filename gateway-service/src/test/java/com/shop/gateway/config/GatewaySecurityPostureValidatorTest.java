@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class GatewaySecurityPostureValidatorTest {
 
     private GatewayProperties properties(List<String> corsPatterns) {
-        return new GatewayProperties("http://keycloak:8080/realms/ecommerce", corsPatterns, List.of("/actuator/health"));
+        return new GatewayProperties("http://keycloak:8080/realms/ecommerce", corsPatterns, List.of("/actuator/health"), List.of());
     }
 
     private TrustedProxyProperties trustedProxy(final int hops, final List<String> cidrs) {
@@ -95,6 +95,38 @@ class GatewaySecurityPostureValidatorTest {
                                                       final boolean requireAdminIpAllowlist) {
         return new GatewaySecurityPostureValidator(
                 gatewayProperties, trustedProxyProperties,
-                adminIpAllowlistProperties, forwardHeadersStrategy, requireAdminIpAllowlist);
+                adminIpAllowlistProperties, forwardHeadersStrategy, requireAdminIpAllowlist, false);
+    }
+
+    private GatewaySecurityPostureValidator requiredTrustedProxyValidator(final TrustedProxyProperties trustedProxy) {
+        return new GatewaySecurityPostureValidator(
+                properties(List.of("http://localhost:3000")), trustedProxy,
+                allowlist(List.of()), "none", false, true);
+    }
+
+    @Test
+    void requiredTrustedProxyRejectsZeroHops() {
+        var validator = requiredTrustedProxyValidator(trustedProxy(0, List.of("10.0.0.0/8")));
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("gateway.edge.require-trusted-proxy");
+    }
+
+    @Test
+    void requiredTrustedProxyRejectsAnEmptyAllowlist() {
+        var validator = requiredTrustedProxyValidator(trustedProxy(1, List.of()));
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("gateway.edge.require-trusted-proxy");
+    }
+
+    @Test
+    void requiredTrustedProxyAcceptsAConfiguredProxy() {
+        requiredTrustedProxyValidator(trustedProxy(1, List.of("10.244.0.0/16"))).validate();
+    }
+
+    @Test
+    void notRequiringTrustedProxyStillAcceptsZeroHops() {
+        validator(trustedProxy(0, List.of()), "none", false).validate();
     }
 }
