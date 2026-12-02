@@ -152,7 +152,9 @@ public class OrderReturnServiceImpl implements OrderReturnService {
         orderReturn.setReviewedAt(Instant.now());
 
         if (request.status() == ReturnStatus.APPROVED || request.status() == ReturnStatus.REFUNDED) {
-            boolean refunded = paymentServiceClient.refundByOrderId(orderReturn.getOrder().getId());
+            UUID orderId = orderReturn.getOrder().getId();
+            boolean refunded = paymentServiceClient.isFullyRefundedByOrderId(orderId)
+                    || paymentServiceClient.refundByOrderId(orderId);
             if (!refunded) {
                 throw BusinessException.badRequest("order.return.refund.gateway.failed");
             }

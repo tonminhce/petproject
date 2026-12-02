@@ -16,9 +16,11 @@ import com.shop.orderservice.service.PricingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +40,9 @@ public class PricingServiceImpl implements PricingService {
 
     private static final ExecutorService SNAPSHOT_EXECUTOR = BoundedFanout.create("pricing-snapshot-fanout");
 
+    @Value("${order.fanout.deadline:PT10S}")
+    private Duration fanoutDeadline = Duration.ofSeconds(10);
+
     @Override
     public PricingBreakdown calculate(UUID orderId, UUID userId, List<CartItem> items, String couponCode) {
         if (couponCode != null && !couponCode.isBlank() && !promotionClient.isEnabled()) {
@@ -45,10 +50,12 @@ public class PricingServiceImpl implements PricingService {
         }
 
         Map<String, String> mdcContext = MDC.getCopyOfContextMap();
+        BoundedFanout.Batch batch = BoundedFanout.batch(SNAPSHOT_EXECUTOR,
+            "pricing-snapshot-fanout", fanoutDeadline);
         Map<UUID, CompletableFuture<ProductSnapshot>> futures = new HashMap<>();
         for (CartItem item : items) {
             futures.put(item.getProductId(),
-                CompletableFuture.supplyAsync(() -> {
+                batch.supply(() -> {
                     Map<String, String> prev = MDC.getCopyOfContextMap();
                     if (mdcContext != null) {
                         MDC.setContextMap(mdcContext);
@@ -62,8 +69,9 @@ public class PricingServiceImpl implements PricingService {
                             MDC.clear();
                         }
                     }
-                }, SNAPSHOT_EXECUTOR));
+                }));
         }
+        batch.await();
 
         Map<UUID, ProductSnapshot> snapshots = new HashMap<>();
         BigDecimal subtotal = BigDecimal.ZERO;

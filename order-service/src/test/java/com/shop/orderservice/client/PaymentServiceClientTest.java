@@ -166,4 +166,73 @@ class PaymentServiceClientTest {
             throw new AssertionError("Client must fail closed (empty), not throw", ex);
         }
     }
+
+    private static final String PAYMENTS_URL =
+            "http://payment.test/api/v1/payments?orderId=" + ORDER_ID + "&page=0&size=100";
+
+    private static String paymentsJson(String... statuses) {
+        StringBuilder content = new StringBuilder();
+        for (int i = 0; i < statuses.length; i++) {
+            if (i > 0) content.append(',');
+            content.append("{\"id\":\"").append(UUID.randomUUID()).append("\",\"orderId\":\"")
+                .append(ORDER_ID).append("\",\"status\":\"").append(statuses[i]).append("\"}");
+        }
+        return "{\"success\":true,\"code\":\"OK\",\"data\":{\"content\":[" + content
+            + "],\"page\":0,\"size\":100,\"totalElements\":" + statuses.length
+            + ",\"totalPages\":1,\"first\":true,\"last\":true}}";
+    }
+
+    @Test
+    void fullyRefundedOrderWithNothingLeftToRefund_isReportedRefunded() {
+        stubToken();
+        server.expect(requestTo(PAYMENTS_URL))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(header("Authorization", "Bearer svc-token"))
+            .andRespond(withSuccess(paymentsJson("REFUNDED"), MediaType.APPLICATION_JSON));
+
+        assertThat(client.isFullyRefundedByOrderId(ORDER_ID)).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void capturedPaymentStillOpen_isNotReportedRefunded() {
+        stubToken();
+        server.expect(requestTo(PAYMENTS_URL))
+            .andRespond(withSuccess(paymentsJson("CAPTURED"), MediaType.APPLICATION_JSON));
+
+        assertThat(client.isFullyRefundedByOrderId(ORDER_ID)).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void refundedPaymentAlongsideNewCapturedPayment_isNotReportedRefunded() {
+        stubToken();
+        server.expect(requestTo(PAYMENTS_URL))
+            .andRespond(withSuccess(paymentsJson("REFUNDED", "CAPTURED"), MediaType.APPLICATION_JSON));
+
+        assertThat(client.isFullyRefundedByOrderId(ORDER_ID)).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void lookupFailure_failsClosedAsNotRefunded() {
+        stubToken();
+        server.expect(requestTo(PAYMENTS_URL))
+            .andRespond(withServerError());
+
+        assertThat(client.isFullyRefundedByOrderId(ORDER_ID)).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void disabledPaymentService_neverCallsOut() {
+        ShopServicesProperties disabled = new ShopServicesProperties(null, null, null, null,
+            new ShopServicesProperties.Service("http://payment.test", 3000, false), null);
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://payment.test");
+        MockRestServiceServer untouched = MockRestServiceServer.bindTo(builder).build();
+        PaymentServiceClient disabledClient = new PaymentServiceClient(disabled, builder.build(), serviceTokenProvider);
+
+        assertThat(disabledClient.isFullyRefundedByOrderId(ORDER_ID)).isFalse();
+        untouched.verify();
+    }
 }

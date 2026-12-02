@@ -70,6 +70,9 @@ shop:
 order:
   idempotency:
     ttl-hours: 24
+    in-flight-ttl: PT2M
+  fanout:
+    deadline: PT10S
   outbox:
     poll-interval-ms: 5000
     batch-size: 100

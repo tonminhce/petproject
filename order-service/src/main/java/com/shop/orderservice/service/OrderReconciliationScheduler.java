@@ -19,7 +19,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -44,6 +43,9 @@ public class OrderReconciliationScheduler {
     private final int batchSize;
 
     private static final ExecutorService RECONCILE_EXECUTOR = BoundedFanout.create("reconciliation-fanout");
+
+    @Value("${order.fanout.deadline:PT10S}")
+    private Duration fanoutDeadline = Duration.ofSeconds(10);
 
     @Autowired
     public OrderReconciliationScheduler(OrderRepository orderRepository,
@@ -79,18 +81,19 @@ public class OrderReconciliationScheduler {
         log.info("RECONCILIATION_SCAN candidates={} batch_size={} cutoff={}",
             candidates.size(), batchSize, cutoff);
 
-        List<CompletableFuture<Void>> futures = new ArrayList<>(candidates.size());
+        BoundedFanout.Batch batch = BoundedFanout.batch(RECONCILE_EXECUTOR,
+            "reconciliation-fanout", fanoutDeadline);
         for (Order order : candidates) {
-            futures.add(CompletableFuture.runAsync(() -> {
+            batch.run(() -> {
                 try {
                     reconcile(order);
                 } catch (Exception ex) {
                     log.error("RECONCILIATION_ERROR order={} — retried next cycle",
                         order.getId(), ex);
                 }
-            }, RECONCILE_EXECUTOR));
+            });
         }
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        batch.await();
     }
 
     private void reconcile(Order order) {
