@@ -18,14 +18,17 @@ public class PaymentStripeConfigurationGuard {
     private static final String PRODUCTION_PROFILE = "prod";
 
     private final String provider;
+    private final boolean productionMode;
     private final PaymentStripeProperties stripeProperties;
     private final Environment environment;
 
     public PaymentStripeConfigurationGuard(
             @Value("${shop.payment.provider:}") String provider,
+            @Value("${shop.payment.production-mode:false}") boolean productionMode,
             PaymentStripeProperties stripeProperties,
             Environment environment) {
         this.provider = provider;
+        this.productionMode = productionMode;
         this.stripeProperties = stripeProperties;
         this.environment = environment;
     }
@@ -44,14 +47,14 @@ public class PaymentStripeConfigurationGuard {
                     "Stripe sandbox and auto-confirm must be disabled when a live mode secret key is configured "
                             + "(SHOP_PAYMENT_STRIPE_SANDBOX, SHOP_PAYMENT_STRIPE_AUTO_CONFIRM_SANDBOX)");
         }
-        boolean production = environment.acceptsProfiles(Profiles.of(PRODUCTION_PROFILE));
+        boolean production = productionMode || environment.acceptsProfiles(Profiles.of(PRODUCTION_PROFILE));
         if (stripeProperties.secretKey().toLowerCase(Locale.ROOT).startsWith(TEST_KEY_PREFIX) && production) {
             throw new IllegalStateException(
-                    "A test mode Stripe secret key is not allowed under the prod profile");
+                    "A test mode Stripe secret key is not allowed in production (prod profile or shop.payment.production-mode)");
         }
         if (production && stripeProperties.isConfigured() && !isLiveSecretKey(stripeProperties.secretKey())) {
             throw new IllegalStateException(
-                    "A Stripe secret key under the prod profile must start with sk_live_ or rk_live_");
+                    "A Stripe secret key in production (prod profile or shop.payment.production-mode) must start with sk_live_ or rk_live_");
         }
     }
 

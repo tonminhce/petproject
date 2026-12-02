@@ -57,7 +57,8 @@ public record PaymentStripeProperties(
     }
 
     public boolean isLiveKey() {
-        return secretKey.toLowerCase(Locale.ROOT).startsWith("sk_live_");
+        String normalized = secretKey.toLowerCase(Locale.ROOT);
+        return normalized.startsWith("sk_live_") || normalized.startsWith("rk_live_");
     }
 
     public boolean isVersionDriftedFromSdk() {
