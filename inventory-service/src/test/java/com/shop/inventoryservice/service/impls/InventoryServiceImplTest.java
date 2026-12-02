@@ -151,8 +151,8 @@ class InventoryServiceImplTest {
     @Test
     void commit_movesStockAndPublishes() {
         inventory.setReservedQuantity(5);
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
-        when(inventoryRepository.findByProductId(productId)).thenReturn(Optional.of(inventory));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
+        when(inventoryRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(inventory));
         when(inventoryRepository.save(inventory)).thenReturn(inventory);
         when(reservationRepository.save(reservation)).thenReturn(reservation);
 
@@ -168,7 +168,7 @@ class InventoryServiceImplTest {
     @Test
     void commit_throwsWhenWrongWayTerminal() {
         reservation.setStatus(ReservationStatus.RELEASED);
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
 
         assertThatThrownBy(() -> service.commit(reservationId))
             .isInstanceOf(BusinessException.class);
@@ -177,8 +177,8 @@ class InventoryServiceImplTest {
     @Test
     void release_freesReservedAndPublishes() {
         inventory.setReservedQuantity(5);
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
-        when(inventoryRepository.findByProductId(productId)).thenReturn(Optional.of(inventory));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
+        when(inventoryRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(inventory));
         when(inventoryRepository.save(inventory)).thenReturn(inventory);
         when(reservationRepository.save(reservation)).thenReturn(reservation);
 
@@ -195,8 +195,8 @@ class InventoryServiceImplTest {
         inventory.setReservedQuantity(5);
         inventory.setAvailableQuantity(95);
         reservation.setStatus(ReservationStatus.COMMITTED);
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
-        when(inventoryRepository.findByProductId(productId)).thenReturn(Optional.of(inventory));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
+        when(inventoryRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(inventory));
         when(inventoryRepository.save(inventory)).thenReturn(inventory);
         when(reservationRepository.save(reservation)).thenReturn(reservation);
 
@@ -357,8 +357,8 @@ class InventoryServiceImplTest {
     @Test
     void commit_evictsCacheAfterCommit() {
         inventory.setReservedQuantity(5);
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
-        when(inventoryRepository.findByProductId(productId)).thenReturn(Optional.of(inventory));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
+        when(inventoryRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(inventory));
         when(inventoryRepository.save(inventory)).thenReturn(inventory);
         when(reservationRepository.save(reservation)).thenReturn(reservation);
 
@@ -370,8 +370,8 @@ class InventoryServiceImplTest {
     @Test
     void release_evictsCacheAfterCommit() {
         inventory.setReservedQuantity(5);
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
-        when(inventoryRepository.findByProductId(productId)).thenReturn(Optional.of(inventory));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
+        when(inventoryRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(inventory));
         when(inventoryRepository.save(inventory)).thenReturn(inventory);
         when(reservationRepository.save(reservation)).thenReturn(reservation);
 
@@ -382,8 +382,8 @@ class InventoryServiceImplTest {
 
     @Test
     void commit_rejectsNegativeStockOutcome() {
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
-        when(inventoryRepository.findByProductId(productId)).thenReturn(Optional.of(inventory));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
+        when(inventoryRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(inventory));
 
         assertThatThrownBy(() -> service.commit(reservationId))
             .isInstanceOf(BusinessException.class)
@@ -397,8 +397,8 @@ class InventoryServiceImplTest {
 
     @Test
     void release_rejectsNegativeStockOutcome() {
-        when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
-        when(inventoryRepository.findByProductId(productId)).thenReturn(Optional.of(inventory));
+        when(reservationRepository.findByIdForUpdate(reservationId)).thenReturn(Optional.of(reservation));
+        when(inventoryRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(inventory));
 
         assertThatThrownBy(() -> service.release(reservationId))
             .isInstanceOf(BusinessException.class)

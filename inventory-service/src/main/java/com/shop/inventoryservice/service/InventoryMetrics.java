@@ -4,7 +4,9 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.data.redis.cache.CacheStatistics;
 import org.springframework.data.redis.cache.RedisCache;
 import org.springframework.stereotype.Component;
@@ -25,7 +27,9 @@ public class InventoryMetrics {
         Gauge.builder("inventory.outbox.pending.count", pendingOutboxCount, AtomicInteger::get)
             .register(registry);
 
-        if (cacheManager.getCache("inventory") instanceof RedisCache redisCache) {
+        Cache inventoryCache = cacheManager.getCache("inventory");
+        if (inventoryCache instanceof TransactionAwareCacheDecorator decorator
+                && decorator.getTargetCache() instanceof RedisCache redisCache) {
             Gauge.builder("inventory.cache.hit", redisCache, rc -> rc.getStatistics().getHits())
                 .tag("cache", "inventory")
                 .register(registry);

@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - changeSet:
+      id: 009-reservations-retention-purge-index
+      author: shop-platform
+      changes:
+        - sql:
+            splitStatements: false
+            sql: CREATE INDEX idx_reservations_retention_purge ON reservations (created_at) WHERE status IN ('EXPIRED', 'RELEASED')
+      rollback:
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_reservations_retention_purge

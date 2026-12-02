@@ -197,7 +197,7 @@ public class InventoryServiceImpl implements InventoryService {
     @Override
     @Transactional
     public void commit(UUID reservationId) {
-        Reservation r = reservationRepository.findById(reservationId)
+        Reservation r = reservationRepository.findByIdForUpdate(reservationId)
             .orElseThrow(() -> BusinessException.of(ErrorCode.RESERVATION_NOT_FOUND, reservationId));
         if (r.getStatus() == ReservationStatus.COMMITTED) {
             log.info("Reservation {} already committed (idempotent retry)", reservationId);
@@ -209,7 +209,7 @@ public class InventoryServiceImpl implements InventoryService {
         if (r.getExpiresAt().isBefore(Instant.now())) {
             throw BusinessException.of(ErrorCode.RESERVATION_EXPIRED, reservationId);
         }
-        Inventory inventory = inventoryRepository.findByProductId(r.getProductId())
+        Inventory inventory = inventoryRepository.findByProductIdForUpdate(r.getProductId())
             .orElseThrow(() -> BusinessException.of(ErrorCode.INVENTORY_NOT_FOUND, r.getProductId()));
 
         int newAvailable = inventory.getAvailableQuantity() - r.getQuantity();
@@ -234,7 +234,7 @@ public class InventoryServiceImpl implements InventoryService {
     @Override
     @Transactional
     public void release(UUID reservationId) {
-        Reservation r = reservationRepository.findById(reservationId)
+        Reservation r = reservationRepository.findByIdForUpdate(reservationId)
             .orElseThrow(() -> BusinessException.of(ErrorCode.RESERVATION_NOT_FOUND, reservationId));
         if (r.getStatus() == ReservationStatus.RELEASED
             || r.getStatus() == ReservationStatus.EXPIRED) {
@@ -247,7 +247,7 @@ public class InventoryServiceImpl implements InventoryService {
         if (r.getExpiresAt().isBefore(Instant.now())) {
             throw BusinessException.of(ErrorCode.RESERVATION_EXPIRED, reservationId);
         }
-        Inventory inventory = inventoryRepository.findByProductId(r.getProductId())
+        Inventory inventory = inventoryRepository.findByProductIdForUpdate(r.getProductId())
             .orElseThrow(() -> BusinessException.of(ErrorCode.INVENTORY_NOT_FOUND, r.getProductId()));
 
         int newReserved = inventory.getReservedQuantity() - r.getQuantity();
@@ -267,7 +267,7 @@ public class InventoryServiceImpl implements InventoryService {
     @Override
     @Transactional
     public void releaseCommitted(UUID reservationId) {
-        Reservation r = reservationRepository.findById(reservationId)
+        Reservation r = reservationRepository.findByIdForUpdate(reservationId)
             .orElseThrow(() -> BusinessException.of(ErrorCode.RESERVATION_NOT_FOUND, reservationId));
         if (r.getStatus() == ReservationStatus.RELEASED
             || r.getStatus() == ReservationStatus.EXPIRED) {
@@ -277,7 +277,7 @@ public class InventoryServiceImpl implements InventoryService {
         if (r.getStatus() != ReservationStatus.COMMITTED) {
             throw BusinessException.of(ErrorCode.RESERVATION_INVALID_STATE, reservationId);
         }
-        Inventory inv = inventoryRepository.findByProductId(r.getProductId())
+        Inventory inv = inventoryRepository.findByProductIdForUpdate(r.getProductId())
             .orElseThrow(() -> BusinessException.of(ErrorCode.INVENTORY_NOT_FOUND, r.getProductId()));
         inv.setAvailableQuantity(inv.getAvailableQuantity() + r.getQuantity());
         inv.setLastUpdated(Instant.now());

@@ -79,7 +79,10 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
                              @Param("reason") String reason);
 
     @Modifying(clearAutomatically = true)
-    @Query("DELETE FROM OutboxEvent e WHERE e.status = :status AND e.sentAt < :cutoff")
-    int deleteByStatusAndSentAtBefore(@Param("status") OutboxStatus status,
-                                      @Param("cutoff") Instant cutoff);
+    @Query(value = "DELETE FROM outbox_events WHERE id IN (SELECT id FROM outbox_events "
+         + "WHERE status = :status AND sent_at < :cutoff "
+         + "ORDER BY id LIMIT :limit FOR UPDATE SKIP LOCKED)", nativeQuery = true)
+    int deleteSentBatch(@Param("status") String status,
+                        @Param("cutoff") Instant cutoff,
+                        @Param("limit") int limit);
 }
