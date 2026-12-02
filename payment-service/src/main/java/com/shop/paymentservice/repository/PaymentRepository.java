@@ -33,9 +33,6 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     Optional<Payment> findFirstByOrderIdAndStatusInOrderByCreatedAtDesc(UUID orderId, Collection<PaymentStatus> statuses);
 
-    @Query(value = "SELECT count(*) FROM (SELECT pg_advisory_xact_lock(hashtext(:key))) AS order_lock", nativeQuery = true)
-    Long lockOrderForPaymentCreation(@Param("key") String key);
-
     @Modifying
     @Query(value = "UPDATE payments SET refund_lease_until = now() + interval '2 minutes' WHERE id = :id AND status IN ('CAPTURED', 'PARTIALLY_REFUNDED') AND deleted = false AND (refund_lease_until IS NULL OR refund_lease_until < now())", nativeQuery = true)
     int claimRefundLease(@Param("id") UUID id);

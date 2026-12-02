@@ -12,6 +12,7 @@ import java.time.Duration;
 public class PaymentOrderLookupConfig {
 
     private static final long MAX_TOKEN_TIMEOUT_MILLIS = 2000L;
+    private static final int TOKEN_MAX_ATTEMPTS = 1;
 
     @Bean("orderLookupRestClient")
     public RestClient orderLookupRestClient(RestClient.Builder builder, PaymentOrderLookupProperties properties) {
@@ -31,8 +32,6 @@ public class PaymentOrderLookupConfig {
         Duration tokenTimeout = Duration.ofMillis(Math.min(properties.timeoutMs(), MAX_TOKEN_TIMEOUT_MILLIS));
         return new KeycloakServiceTokenProvider(builder, properties.tokenUrl(),
                 properties.clientId(), properties.clientSecret(),
-                tokenTimeout, tokenTimeout,
-                KeycloakServiceTokenProvider.DEFAULT_REFRESH_BUDGET,
-                KeycloakServiceTokenProvider.DEFAULT_MAX_ATTEMPTS);
+                tokenTimeout, tokenTimeout, tokenTimeout, TOKEN_MAX_ATTEMPTS);
     }
 }

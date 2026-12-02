@@ -75,7 +75,6 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     @Override
-    @Transactional
     public PaymentResponse create(CreatePaymentRequest req) {
         Optional<Payment> existing = (req.userId() != null)
                 ? repository.findByIdempotencyKeyAndUserId(req.idempotencyKey(), req.userId())
@@ -84,7 +83,6 @@ public class PaymentServiceImpl implements PaymentService {
             return replay(existing.get(), req);
         }
 
-        repository.lockOrderForPaymentCreation(req.orderId().toString());
         Optional<Payment> active = findActiveForOrder(req.orderId());
         if (active.isPresent()) {
             return sameOrderPayment(active.get(), req);
@@ -124,7 +122,8 @@ public class PaymentServiceImpl implements PaymentService {
                 && req.amount() != null
                 && active.getAmount().compareTo(req.amount()) == 0;
         boolean sameCurrency = Objects.equals(active.getCurrency(), req.currency());
-        if (sameCustomer && sameAmount && sameCurrency) {
+        boolean sameProvider = providerMatches(active.getProvider(), req.provider());
+        if (sameCustomer && sameAmount && sameCurrency && sameProvider) {
             return PaymentResponse.from(active);
         }
         log.warn("Order {} already holds active payment {} (status {}); refusing a second payment for requested amount {}",
@@ -147,7 +146,15 @@ public class PaymentServiceImpl implements PaymentService {
                 && Objects.equals(payment.getCurrency(), req.currency())
                 && payment.getAmount() != null
                 && req.amount() != null
-                && payment.getAmount().compareTo(req.amount()) == 0;
+                && payment.getAmount().compareTo(req.amount()) == 0
+                && providerMatches(payment.getProvider(), req.provider());
+    }
+
+    private boolean providerMatches(String storedProvider, String requestedProvider) {
+        String requested = requestedProvider == null || requestedProvider.isBlank()
+                ? defaultProvider.name()
+                : requestedProvider.trim();
+        return requested != null && requested.equalsIgnoreCase(storedProvider);
     }
 
     @Override
