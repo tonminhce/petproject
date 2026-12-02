@@ -8,6 +8,7 @@ import com.shop.productservice.service.ProductMediaService;
 import com.shop.productservice.service.ProductMetrics;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -66,9 +67,13 @@ public class ProductMediaSweepJob {
                 if (mediaHeadClient.exists(mediaId)) {
                     continue;
                 }
-                long removed = productMediaService.clearReference(mediaId);
-                cleared += removed;
-                metrics.recordSweepCleared(removed);
+                try {
+                    long removed = productMediaService.clearReference(mediaId);
+                    cleared += removed;
+                    metrics.recordSweepCleared(removed);
+                } catch (OptimisticLockingFailureException conflict) {
+                    log.info("Media sweep skipped media {} after an optimistic-lock conflict; continuing", mediaId);
+                }
             }
             cursor = page.hasNext() && !rows.isEmpty() ? rows.getLast().getId() : null;
             log.info("Media sweep cycle complete: checked {} product(s), cleared {} reference(s), limit {}",

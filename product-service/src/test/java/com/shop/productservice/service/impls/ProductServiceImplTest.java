@@ -241,6 +241,7 @@ class ProductServiceImplTest {
     @Test
     void delete_evictsOnlyAffectedCacheKeys() {
         Product existing = sampleProduct();
+        when(repo.findById(ID)).thenReturn(Optional.of(existing));
         when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(existing));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.of(0));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("alice"));
@@ -256,6 +257,7 @@ class ProductServiceImplTest {
     @Test
     void delete_softDeletesWithActorAndPublishes() {
         Product existing = sampleProduct();
+        when(repo.findById(ID)).thenReturn(Optional.of(existing));
         when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(existing));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.of(0));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("alice"));
@@ -384,12 +386,38 @@ class ProductServiceImplTest {
     void update_unknownMediaId_rejectedWithMed12004() {
         ProductUpdateRequest req = new ProductUpdateRequest(null, null, null, null,
             null, null, null, null, MEDIA_ID, null, null, null, null, false);
+        when(repo.findById(ID)).thenReturn(Optional.of(sampleProduct()));
         when(mediaHeadClient.exists(MEDIA_ID)).thenReturn(false);
 
         assertThatThrownBy(() -> service.update(ID, req))
             .isInstanceOfSatisfying(BusinessException.class,
                 ex -> assertThat(ex.getErrorCode()).isEqualTo("MED-12004"));
         verifyNoInteractions(publisher);
+    }
+
+    @Test
+    void update_unknownProductId_rejectedBeforeMediaCheck() {
+        ProductUpdateRequest req = new ProductUpdateRequest(null, null, null, null,
+            null, null, null, null, MEDIA_ID, null, null, null, null, false);
+        when(repo.findById(ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(ID, req))
+            .isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("PRD-2001"));
+        verifyNoInteractions(mediaHeadClient);
+    }
+
+    @Test
+    void update_duplicateSlug_rejectedBeforeMediaCheck() {
+        ProductUpdateRequest req = new ProductUpdateRequest(null, "taken-slug", null, null,
+            null, null, null, null, MEDIA_ID, null, null, null, null, false);
+        when(repo.findById(ID)).thenReturn(Optional.of(sampleProduct()));
+        when(repo.existsBySlugAndIdNot("taken-slug", ID)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.update(ID, req))
+            .isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("PRD-2004"));
+        verifyNoInteractions(mediaHeadClient);
     }
 
     @Test

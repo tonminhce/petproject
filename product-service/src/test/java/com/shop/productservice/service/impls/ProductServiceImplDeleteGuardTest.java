@@ -72,7 +72,7 @@ class ProductServiceImplDeleteGuardTest {
     @Test
     @DisplayName("a product with live stock reservations is not deleted")
     void aProductWithLiveStockReservationsIsNotDeleted() {
-        when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(sampleProduct()));
+        when(repo.findById(ID)).thenReturn(Optional.of(sampleProduct()));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.of(2));
 
         assertThatThrownBy(() -> service.delete(ID))
@@ -88,7 +88,7 @@ class ProductServiceImplDeleteGuardTest {
     @Test
     @DisplayName("an unavailable inventory-service fails the delete closed")
     void anUnavailableInventoryServiceFailsTheDeleteClosed() {
-        when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(sampleProduct()));
+        when(repo.findById(ID)).thenReturn(Optional.of(sampleProduct()));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.empty());
 
         assertThatThrownBy(() -> service.delete(ID))
@@ -105,6 +105,7 @@ class ProductServiceImplDeleteGuardTest {
     @DisplayName("a product without live stock reservations is deleted")
     void aProductWithoutLiveStockReservationsIsDeleted() {
         Product product = sampleProduct();
+        when(repo.findById(ID)).thenReturn(Optional.of(product));
         when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(product));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.of(0));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("admin@example.com"));
@@ -118,7 +119,7 @@ class ProductServiceImplDeleteGuardTest {
     @Test
     @DisplayName("an unknown product is rejected before inventory-service is asked")
     void anUnknownProductIsRejectedBeforeTheRemoteCall() {
-        when(repo.findByIdForUpdate(ID)).thenReturn(Optional.empty());
+        when(repo.findById(ID)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.delete(ID))
                 .isInstanceOfSatisfying(BusinessException.class,

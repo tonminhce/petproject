@@ -62,10 +62,10 @@ public class ReindexServiceImpl implements ReindexService {
     private ReindexResponse fullReindex(long start) {
         String newIndex = nextIndexName();
         createIndex(newIndex);
-        window.open(newIndex);
+        ReindexWindow.Window open = window.open(newIndex);
         try {
             long indexed = streamSource((page, snapshots) -> bulkIndex(newIndex, snapshots));
-            replayDeletions(newIndex);
+            replayDeletions(newIndex, open);
             refresh(newIndex);
 
             swapAlias(newIndex);
@@ -75,20 +75,25 @@ public class ReindexServiceImpl implements ReindexService {
                 System.currentTimeMillis() - start);
             return new ReindexResponse(indexed, newIndex, System.currentTimeMillis() - start);
         } finally {
-            window.close();
+            window.close(open);
         }
     }
 
-    private void replayDeletions(String newIndex) {
-        window.deletions().forEach((productId, version) -> deleteSuperseded(newIndex, productId, version));
+    private void replayDeletions(String newIndex, ReindexWindow.Window open) {
+        window.deletions(open).forEach(deletion ->
+            deleteSuperseded(newIndex, deletion.productId(), deletion.version()));
     }
 
-    private void deleteSuperseded(String newIndex, UUID productId, long version) {
+    private void deleteSuperseded(String newIndex, UUID productId, Long version) {
         try {
-            client.delete(d -> d.index(newIndex)
-                .id(productId.toString())
-                .version(version)
-                .versionType(VersionType.External));
+            if (version == null) {
+                client.delete(d -> d.index(newIndex).id(productId.toString()));
+            } else {
+                client.delete(d -> d.index(newIndex)
+                    .id(productId.toString())
+                    .version(version)
+                    .versionType(VersionType.External));
+            }
         } catch (ElasticsearchException ex) {
             if (ex.status() == NOT_FOUND || ex.status() == VERSION_CONFLICT) {
                 return;

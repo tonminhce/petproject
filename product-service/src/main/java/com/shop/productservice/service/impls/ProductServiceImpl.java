@@ -147,6 +147,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @CachePut(value = "product", key = "#id")
     public ProductDetailResponse update(UUID id, ProductUpdateRequest request) {
+        transactionTemplate.executeWithoutResult(status -> assertUpdatable(id, request));
         assertMediaExists(request.mediaId());
 
         ProductDetailResponse response;
@@ -154,12 +155,6 @@ public class ProductServiceImpl implements ProductService {
             response = transactionTemplate.execute(status -> {
                 Product existing = repo.findById(id)
                     .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
-                if (request.slug() != null && repo.existsBySlugAndIdNot(request.slug(), id)) {
-                    throw BusinessException.of(ErrorCode.PRODUCT_SLUG_EXISTS);
-                }
-                if (request.sku() != null && repo.existsBySkuAndIdNot(request.sku(), id)) {
-                    throw BusinessException.of(ErrorCode.PRODUCT_SKU_EXISTS);
-                }
                 String previousSlug = existing.getSlug();
                 mapper.partialUpdate(existing, request);
                 if (request.categoryId() != null) {
@@ -184,12 +179,26 @@ public class ProductServiceImpl implements ProductService {
         return Objects.requireNonNull(response);
     }
 
+    private void assertUpdatable(UUID id, ProductUpdateRequest request) {
+        repo.findById(id)
+            .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
+        if (request.slug() != null && repo.existsBySlugAndIdNot(request.slug(), id)) {
+            throw BusinessException.of(ErrorCode.PRODUCT_SLUG_EXISTS);
+        }
+        if (request.sku() != null && repo.existsBySkuAndIdNot(request.sku(), id)) {
+            throw BusinessException.of(ErrorCode.PRODUCT_SKU_EXISTS);
+        }
+    }
+
     @Override
     public void delete(UUID id) {
+        repo.findById(id)
+            .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
+        assertNoLiveStockReservations(id);
+
         transactionTemplate.executeWithoutResult(status -> {
             Product existing = repo.findByIdForUpdate(id)
                 .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
-            assertNoLiveStockReservations(id);
             existing.markDeleted(AuditActor.require(auditorAware::getCurrentAuditor));
             repo.save(existing);
             var productCache = cacheManager.getCache("product");

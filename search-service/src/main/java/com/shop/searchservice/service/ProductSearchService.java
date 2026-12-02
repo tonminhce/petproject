@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -53,8 +54,12 @@ public class ProductSearchService {
     }
 
     private void write(UUID productId, Map<String, Object> document, Long version) {
+        Optional<ReindexWindow.Window> window = reindexWindow.current();
         writeTo(IndexProvisioner.ALIAS, productId, document, version);
-        reindexWindow.target().ifPresent(target -> writeTo(target, productId, document, version));
+        window.ifPresent(open -> {
+            writeTo(open.index(), productId, document, version);
+            reindexWindow.clearDeletion(open, productId, version);
+        });
     }
 
     private void writeTo(String index, UUID productId, Map<String, Object> document, Long version) {
@@ -89,10 +94,10 @@ public class ProductSearchService {
 
     private void delete(UUID productId, Long version) {
         deleteFrom(IndexProvisioner.ALIAS, productId, version);
-        if (version != null) {
-            reindexWindow.recordDeletion(productId, version);
-        }
-        reindexWindow.target().ifPresent(target -> deleteFrom(target, productId, version));
+        reindexWindow.current().ifPresent(open -> {
+            reindexWindow.recordDeletion(open, productId, version);
+            deleteFrom(open.index(), productId, version);
+        });
     }
 
     private void deleteFrom(String index, UUID productId, Long version) {

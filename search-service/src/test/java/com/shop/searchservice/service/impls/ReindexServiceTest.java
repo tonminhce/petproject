@@ -33,7 +33,7 @@ class ReindexServiceTest {
     private final ProductBackofficeClient productClient = mock(ProductBackofficeClient.class);
     private final ReindexLease lease = mock(ReindexLease.class);
     private final ReindexServiceImpl service = new ReindexServiceImpl(client, productClient, lease,
-        new ReindexWindow());
+        new ReindexWindow(client));
 
     ReindexServiceTest() {
         when(lease.tryAcquire()).thenReturn(Optional.of(new ReindexLease.Held(1L, 1L)));

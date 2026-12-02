@@ -5,6 +5,8 @@ import com.shop.searchservice.support.AbstractSearchIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.io.IOException;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SearchIndexProvisioningIT extends AbstractSearchIntegrationTest {
@@ -17,29 +19,36 @@ class SearchIndexProvisioningIT extends AbstractSearchIntegrationTest {
 
     @Test
     void provisionsTemplateIndexAndAlias() throws Exception {
-        assertThat(client.indices().exists(e -> e.index("products-v1")).value()).isTrue();
+        String generation = currentGeneration();
 
-        var alias = client.indices().getAlias(g -> g.name("products"));
-        assertThat(alias.aliases()).containsKey("products-v1");
-
+        assertThat(generation).matches("products-v\\d+");
+        assertThat(client.indices().exists(e -> e.index(generation)).value()).isTrue();
         assertThat(client.indices().existsIndexTemplate(t -> t.name("products-template")).value()).isTrue();
     }
 
     @Test
     void indexesAreProvisionedWithAReplicaByDefault() throws Exception {
-        String replicas = client.indices().getSettings(g -> g.index("products-v1"))
-            .get("products-v1").settings().index().numberOfReplicas();
+        String generation = currentGeneration();
+        String replicas = client.indices().getSettings(g -> g.index(generation))
+            .get(generation).settings().index().numberOfReplicas();
 
         assertThat(replicas).isEqualTo("1");
     }
 
     @Test
     void provisioningReRunIsIdempotent() throws Exception {
+        String before = currentGeneration();
+
         indexProvisioner.provision();
 
-        var alias = client.indices().getAlias(g -> g.name("products"));
-        assertThat(alias.aliases()).containsOnlyKeys("products-v1");
-        assertThat(client.indices().exists(e -> e.index("products-v1")).value()).isTrue();
+        assertThat(currentGeneration()).isEqualTo(before);
+        assertThat(client.indices().exists(e -> e.index(before)).value()).isTrue();
         assertThat(client.indices().existsIndexTemplate(t -> t.name("products-template")).value()).isTrue();
+    }
+
+    private String currentGeneration() throws IOException {
+        var aliases = client.indices().getAlias(g -> g.name(IndexProvisioner.ALIAS)).aliases();
+        assertThat(aliases).hasSize(1);
+        return aliases.keySet().iterator().next();
     }
 }

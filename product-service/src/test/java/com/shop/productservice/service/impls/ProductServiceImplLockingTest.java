@@ -109,16 +109,17 @@ class ProductServiceImplLockingTest {
     }
 
     @Test
-    @DisplayName("the live-reservation check runs inside the delete transaction, after the row lock")
-    void deleteChecksLiveReservationsInsideTheLockedTransaction() {
+    @DisplayName("the live-reservation check runs before the delete transaction, never while the row is locked")
+    void deleteChecksLiveReservationsOutsideTheLockedTransaction() {
         Product product = sampleProduct();
+        when(repo.findById(ID)).thenReturn(Optional.of(product));
+        when(inventoryReservationClient.activeReservationCount(ID)).thenAnswer(invocation -> {
+            assertThat(inTransaction.get()).as("the reservation check must not hold the row lock").isFalse();
+            return OptionalLong.of(0);
+        });
         when(repo.findByIdForUpdate(ID)).thenAnswer(invocation -> {
             assertThat(inTransaction.get()).as("the row lock must be taken inside the transaction").isTrue();
             return Optional.of(product);
-        });
-        when(inventoryReservationClient.activeReservationCount(ID)).thenAnswer(invocation -> {
-            assertThat(inTransaction.get()).as("the reservation check must run inside the transaction").isTrue();
-            return OptionalLong.of(0);
         });
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("admin@example.com"));
         when(repo.save(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));

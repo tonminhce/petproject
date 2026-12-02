@@ -17,6 +17,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.SliceImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -167,6 +168,25 @@ class ProductMediaSweepJobTest {
         verifyNoInteractions(productMediaService);
         assertThat(checkedCount()).isEqualTo(1);
         assertThat(clearedCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("an optimistic-lock conflict skips that product and the cycle continues with the next row")
+    void optimisticConflict_skipsRowAndContinues() {
+        Product first = product(MEDIA_A);
+        Product second = product(MEDIA_B);
+        pageReturns(first, second);
+        when(mediaHeadClient.exists(MEDIA_A)).thenReturn(false);
+        when(mediaHeadClient.exists(MEDIA_B)).thenReturn(false);
+        when(productMediaService.clearReference(MEDIA_A))
+            .thenThrow(new OptimisticLockingFailureException("concurrent update"));
+        when(productMediaService.clearReference(MEDIA_B)).thenReturn(1);
+
+        assertThatCode(job::sweep).doesNotThrowAnyException();
+
+        verify(productMediaService).clearReference(MEDIA_B);
+        assertThat(checkedCount()).isEqualTo(2);
+        assertThat(clearedCount()).isEqualTo(1);
     }
 
     @Test
