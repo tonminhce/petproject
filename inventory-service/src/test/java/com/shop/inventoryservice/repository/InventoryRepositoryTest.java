@@ -186,8 +186,7 @@ class InventoryRepositoryTest {
         persistReservation(productId, ReservationStatus.EXPIRED, now, now.minusSeconds(60));
         persistReservation(productId, ReservationStatus.PENDING, now.minusSeconds(31L * 24 * 3600), now.minusSeconds(60));
 
-        int deleted = reservationRepository.deleteByStatusAndCreatedAtBefore(
-            ReservationStatus.EXPIRED, now.minusSeconds(30L * 24 * 3600));
+        int deleted = reservationRepository.deleteRetentionBatch(java.util.List.of(ReservationStatus.EXPIRED.name()), now.minusSeconds(30L * 24 * 3600), 1000);
 
         assertThat(deleted).isEqualTo(1);
         assertThat(reservationRepository.count()).isEqualTo(2);
@@ -200,8 +199,7 @@ class InventoryRepositoryTest {
         persistOutbox(OutboxStatus.SENT, now.minusSeconds(3600));
         persistOutbox(OutboxStatus.PENDING, now.minusSeconds(8L * 24 * 3600));
 
-        int deleted = outboxEventRepository.deleteByStatusAndSentAtBefore(
-            OutboxStatus.SENT, now.minusSeconds(7L * 24 * 3600));
+        int deleted = outboxEventRepository.deleteSentBatch(OutboxStatus.SENT.name(), now.minusSeconds(7L * 24 * 3600), 1000);
 
         assertThat(deleted).isEqualTo(1);
         assertThat(outboxEventRepository.count()).isEqualTo(2);

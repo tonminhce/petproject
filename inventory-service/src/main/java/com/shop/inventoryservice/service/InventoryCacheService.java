@@ -2,7 +2,9 @@ package com.shop.inventoryservice.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -19,7 +21,7 @@ public class InventoryCacheService {
     private final CacheManager cacheManager;
 
     public void evict(UUID productId) {
-        evictQuietly(productId);
+        evictQuietly(productId, false);
     }
 
     public void evictAfterCommit(UUID productId) {
@@ -27,20 +29,24 @@ public class InventoryCacheService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    evictQuietly(productId);
+                    evictQuietly(productId, true);
                 }
             });
         } else {
-            evictQuietly(productId);
+            evictQuietly(productId, false);
         }
     }
 
-    private void evictQuietly(UUID productId) {
+    private void evictQuietly(UUID productId, boolean bypassTransactionDeferral) {
         try {
-            var cache = cacheManager.getCache(CACHE_NAME);
-            if (cache != null) {
-                cache.evict(productId);
+            Cache cache = cacheManager.getCache(CACHE_NAME);
+            if (cache == null) {
+                return;
             }
+            Cache target = bypassTransactionDeferral && cache instanceof TransactionAwareCacheDecorator decorator
+                ? decorator.getTargetCache()
+                : cache;
+            target.evict(productId);
         } catch (Exception ex) {
             log.warn("Failed to evict inventory cache for productId {}: {}", productId, ex.getMessage());
         }

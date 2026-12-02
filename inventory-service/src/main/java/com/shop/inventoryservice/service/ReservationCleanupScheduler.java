@@ -6,15 +6,12 @@ import com.shop.inventoryservice.constant.ReservationStatus;
 import com.shop.inventoryservice.repository.InventoryRepository;
 import com.shop.inventoryservice.repository.ReservationRepository;
 import com.shop.inventoryservice.service.InventoryCacheService;
-import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
-
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -24,11 +21,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.IntSupplier;
 
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class ReservationCleanupScheduler {
+
+    private static final List<String> RETENTION_STATUSES = List.of(
+        ReservationStatus.EXPIRED.name(), ReservationStatus.RELEASED.name());
 
     private final ReservationRepository reservationRepository;
     private final InventoryRepository inventoryRepository;
@@ -96,16 +97,29 @@ public class ReservationCleanupScheduler {
     }
 
     @Scheduled(cron = "${inventory.reservation-retention-cron:0 0 4 * * *}")
-    @Transactional
     public void purgeOldExpiredReservations() {
+        Instant cutoff = Instant.now().minus(30, ChronoUnit.DAYS);
         try {
-            int deleted = reservationRepository.deleteByStatusAndCreatedAtBefore(
-                ReservationStatus.EXPIRED, Instant.now().minus(30, ChronoUnit.DAYS));
+            int deleted = purgeInBatches(() ->
+                reservationRepository.deleteRetentionBatch(RETENTION_STATUSES, cutoff, batchSize));
             if (deleted > 0) {
-                log.info("Purged {} EXPIRED reservations older than 30 days", deleted);
+                log.info("Purged {} EXPIRED/RELEASED reservations older than 30 days", deleted);
             }
         } catch (Exception ex) {
             log.error("Reservation retention purge failed - needs ops attention", ex);
+        }
+    }
+
+    private int purgeInBatches(IntSupplier batchDelete) {
+        TransactionTemplate txTemplate = new TransactionTemplate(txManager);
+        int total = 0;
+        while (true) {
+            Integer deleted = txTemplate.execute(status -> batchDelete.getAsInt());
+            int count = deleted == null ? 0 : deleted;
+            total += count;
+            if (count < batchSize) {
+                return total;
+            }
         }
     }
 }
