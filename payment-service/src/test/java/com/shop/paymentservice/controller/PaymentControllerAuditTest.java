@@ -5,10 +5,13 @@ import com.shop.common.logging.audit.AuditEventWriter;
 import com.shop.common.logging.config.AuditAutoConfiguration;
 import com.shop.common.security.config.SecurityAutoConfiguration;
 import com.shop.common.spring.web.exception.ApiExceptionHandler;
+import com.shop.paymentservice.client.OrderLookupClient;
 import com.shop.paymentservice.constant.PaymentStatus;
 import com.shop.paymentservice.dto.CreatePaymentRequest;
+import com.shop.paymentservice.dto.OrderPaymentSummary;
 import com.shop.paymentservice.dto.PaymentResponse;
 import com.shop.paymentservice.entity.Payment;
+import com.shop.paymentservice.service.PaymentOrderBinder;
 import com.shop.paymentservice.service.PaymentService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -25,6 +28,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,7 +44,7 @@ import org.springframework.http.MediaType;
 @WebMvcTest(value = PaymentController.class,
     properties = {"shop.security.issuer-uri=http://localhost:9999/realms/test"})
 @AutoConfigureMockMvc
-@Import({ApiExceptionHandler.class, SecurityAutoConfiguration.class, AuditAutoConfiguration.class, AopAutoConfiguration.class, ServiceCallerGuard.class})
+@Import({ApiExceptionHandler.class, SecurityAutoConfiguration.class, AuditAutoConfiguration.class, AopAutoConfiguration.class, ServiceCallerGuard.class, PaymentOrderBinder.class})
 class PaymentControllerAuditTest {
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -52,6 +56,7 @@ class PaymentControllerAuditTest {
     @MockitoBean PaymentService paymentService;
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean AuditEventWriter auditEventWriter;
+    @MockitoBean OrderLookupClient orderLookupClient;
 
     @Test
     void refund_emitsAuditLineWithAnnotatedActionAndResourceId() throws Exception {
@@ -91,6 +96,8 @@ class PaymentControllerAuditTest {
     @Test
     void create_byServiceToken_emitsAuditLineWithServiceActor() throws Exception {
         UUID orderId = UUID.fromString("00000000-0000-0000-0000-00000000d004");
+        when(orderLookupClient.find(orderId)).thenReturn(Optional.of(new OrderPaymentSummary(
+            orderId, UUID.fromString("00000000-0000-0000-0000-00000000d007"), "PENDING", new BigDecimal("49.90"), "EUR")));
         when(paymentService.create(any(CreatePaymentRequest.class)))
             .thenReturn(PaymentResponse.from(Payment.builder()
                 .id(UUID.fromString("00000000-0000-0000-0000-00000000d005"))

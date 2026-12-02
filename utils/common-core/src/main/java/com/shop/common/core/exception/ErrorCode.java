@@ -103,6 +103,7 @@ public enum ErrorCode implements ErrorCatalog {
     AMOUNT_MISMATCH("PAY-5007", "payment.amount_mismatch", HttpStatus.BAD_REQUEST),
     PAYMENT_PROVIDER_REJECTED("PAY-5008", "payment.provider_rejected", HttpStatus.BAD_GATEWAY),
     REFUND_IN_PROGRESS("PAY-5009", "payment.refund_in_progress", HttpStatus.CONFLICT),
+    PAYMENT_ALREADY_EXISTS("PAY-5010", "payment.already_exists", HttpStatus.CONFLICT),
 
     SHIPMENT_NOT_FOUND("SHP-10001", "shipping.not_found", HttpStatus.NOT_FOUND),
     SHIPMENT_DUPLICATE("SHP-10002", "shipping.duplicate", HttpStatus.CONFLICT),

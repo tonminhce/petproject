@@ -64,6 +64,19 @@
       "secret": "${ORDER_SERVICE_CLIENT_SECRET}"
     },
     {
+      "clientId": "payment-service",
+      "name": "Payment Service",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "implicitFlowEnabled": false,
+      "fullScopeAllowed": true,
+      "secret": "${PAYMENT_SERVICE_CLIENT_SECRET}"
+    },
+    {
       "clientId": "rating-service",
       "name": "Rating Service",
       "enabled": true,
@@ -165,6 +178,14 @@
       "realmRoles": [
         "ADMIN",
         "MANAGER"
+      ]
+    },
+    {
+      "username": "service-account-payment-service",
+      "enabled": true,
+      "serviceAccountClientId": "payment-service",
+      "realmRoles": [
+        "SERVICE"
       ]
     },
     {

@@ -37,6 +37,12 @@ shop:
   payment:
     provider: ${SHOP_PAYMENT_PROVIDER:stripe}
     production-mode: ${SHOP_PAYMENT_PRODUCTION_MODE:false}
+    order-lookup:
+      order-url: ${ORDER_SERVICE_URL:http://localhost:8084}
+      timeout-ms: ${ORDER_SERVICE_TIMEOUT_MS:3000}
+      token-url: ${KEYCLOAK_TOKEN_URL:http://localhost:8080/realms/ecommerce/protocol/openid-connect/token}
+      client-id: ${PAYMENT_SERVICE_CLIENT_ID:payment-service}
+      client-secret: ${PAYMENT_SERVICE_CLIENT_SECRET:}
     webhook:
       secret: ${PAYMENT_WEBHOOK_SECRET:?PAYMENT_WEBHOOK_SECRET must be set}
     stripe:

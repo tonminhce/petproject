@@ -64,7 +64,7 @@ class SharedDefaultsSecurityTest {
         Map<String, Object> perService = (Map<String, Object>) audience.get("per-service-client-ids");
 
         List<String> legacyFleetWideList = List.of("ecommerce-client", "order-service", "rating-service",
-                "search-service", "product-service", "media-service");
+                "search-service", "product-service", "media-service", "payment-service");
 
         assertThat(perService).isNotEmpty();
         for (Map.Entry<String, Object> entry : perService.entrySet()) {

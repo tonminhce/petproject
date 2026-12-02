@@ -1,0 +1,21 @@
+databaseChangeLog:
+
+  - changeSet:
+      id: 012-payments-one-active-per-order
+      author: shop-platform
+      preConditions:
+        - onFail: CONTINUE
+        - onFailMessage: "Index uk_payments_one_active_per_order not created: an order holds more than one active payment. Resolve the duplicate active payments, then restart the service."
+        - sqlCheck:
+            expectedResult: 0
+            sql: >-
+              SELECT count(*) FROM (
+                SELECT order_id FROM payments
+                WHERE deleted = false
+                  AND status IN ('PENDING', 'CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')
+                GROUP BY order_id
+                HAVING count(*) > 1
+              ) duplicate_active_orders
+      changes:
+        - sql:
+            sql: CREATE UNIQUE INDEX uk_payments_one_active_per_order ON payments (order_id) WHERE deleted = false AND status IN ('PENDING', 'CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')

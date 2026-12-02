@@ -101,6 +101,7 @@ class PaymentServiceImplTest {
     void create_existingIdempotencyKey_returnsExistingRowWithoutInsert() {
         Payment existing = payment(PaymentStatus.PENDING);
         when(repository.findByIdempotencyKey(IDEMPOTENCY_KEY)).thenReturn(Optional.of(existing));
+        when(provider.name()).thenReturn("mock");
 
         PaymentResponse result = service.create(request());
 

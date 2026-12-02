@@ -1,7 +1,10 @@
 package com.shop.paymentservice;
 
+import com.shop.paymentservice.constant.PaymentStatus;
 import com.shop.paymentservice.dto.CreatePaymentRequest;
 import com.shop.paymentservice.dto.PaymentResponse;
+import com.shop.paymentservice.entity.Payment;
+import com.shop.paymentservice.repository.PaymentRepository;
 import com.shop.paymentservice.service.PaymentService;
 import com.shop.paymentservice.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,9 @@ class CapturedPaymentLookupIT extends AbstractIntegrationTest {
     @Autowired
     private PaymentService paymentService;
 
+    @Autowired
+    private PaymentRepository paymentRepository;
+
     @Test
     void theCapturedPaymentIsFoundEvenWhenItIsBeyondTheFirstPage() {
         UUID orderId = UUID.randomUUID();
@@ -27,7 +33,7 @@ class CapturedPaymentLookupIT extends AbstractIntegrationTest {
         UUID capturedId = createPayment(orderId);
         paymentService.capture(capturedId);
         for (int i = 0; i < 12; i++) {
-            createPayment(orderId);
+            failedPayment(orderId);
         }
 
         var found = paymentService.findCapturedByOrderId(orderId);
@@ -54,6 +60,17 @@ class CapturedPaymentLookupIT extends AbstractIntegrationTest {
     @Test
     void anOrderWithoutAnyPaymentHasNone() {
         assertThat(paymentService.findCapturedByOrderId(UUID.randomUUID())).isEmpty();
+    }
+
+    private void failedPayment(UUID orderId) {
+        paymentRepository.save(Payment.builder()
+                .orderId(orderId)
+                .amount(new BigDecimal("100.00"))
+                .currency("USD")
+                .status(PaymentStatus.FAILED)
+                .provider("mock")
+                .idempotencyKey(UUID.randomUUID().toString())
+                .build());
     }
 
     private UUID createPayment(UUID orderId) {

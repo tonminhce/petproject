@@ -68,6 +68,7 @@ shop:
       client-secret: ${ORDER_SERVICE_CLIENT_SECRET:}
 
 order:
+  currency: ${ORDER_CURRENCY:VND}
   idempotency:
     ttl-hours: 24
   outbox:

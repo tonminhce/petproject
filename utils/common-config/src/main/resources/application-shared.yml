@@ -115,6 +115,7 @@ shop:
         order-service:
           - ecommerce-client
           - rating-service
+          - payment-service
         payment-service:
           - ecommerce-client
           - order-service
