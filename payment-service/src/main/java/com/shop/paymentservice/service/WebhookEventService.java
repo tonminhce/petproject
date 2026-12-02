@@ -193,18 +193,28 @@ public class WebhookEventService {
                 ? BigDecimal.ZERO : payment.getRefundedAmount();
         BigDecimal remaining = payment.getAmount() == null
                 ? BigDecimal.ZERO : payment.getAmount().subtract(already);
-        if (payload.amount() == null || payload.amount().signum() <= 0
-                || payload.amount().compareTo(remaining) > 0) {
+        if (payload.amount() == null) {
+            throw BusinessException.of(ErrorCode.AMOUNT_MISMATCH, null, remaining);
+        }
+        BigDecimal delta = REFUND_EVENT_TYPE.equals(payload.eventType())
+                ? payload.amount().subtract(already) : payload.amount();
+        if (REFUND_EVENT_TYPE.equals(payload.eventType()) && delta.signum() <= 0) {
+            event.setStatus(PaymentEvent.STATUS_PROCESSED);
+            writer.saveEvent(event);
+            log.info("Payment {} cumulative refund {} already applied - webhook is a no-op", payment.getId(), payload.amount());
+            return;
+        }
+        if (delta.signum() <= 0 || delta.compareTo(remaining) > 0) {
             throw BusinessException.of(ErrorCode.AMOUNT_MISMATCH, payload.amount(), remaining);
         }
         PaymentStatus next = PaymentStateMachine.transition(payment.getStatus(),
                 PaymentStatus.PARTIALLY_REFUNDED);
         payment.setPreviousStatus(payment.getStatus());
         payment.setStatus(next);
-        payment.setRefundedAmount(already.add(payload.amount()));
+        payment.setRefundedAmount(already.add(delta));
         writer.completeWithEvent(payment, event, outboxEventType(next));
         log.info("Partial refund applied to payment {}: {} of {} already refunded, {} returned now",
-                payment.getId(), already, payment.getAmount(), payload.amount());
+                payment.getId(), already, payment.getAmount(), delta);
     }
 
     private byte[] toCarrierPayload(String eventId, String stripeType, String mappedStatus, byte[] rawBody) {

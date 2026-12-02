@@ -162,6 +162,7 @@ public class PaymentServiceImpl implements PaymentService {
         if (before.getStatus() != PaymentStatus.CAPTURED && before.getStatus() != PaymentStatus.PARTIALLY_REFUNDED) {
             throw BusinessException.of(ErrorCode.REFUND_INVALID_STATE, before.getStatus());
         }
+        PaymentProvider provider = resolveRegisteredProvider(before.getProvider());
         if (writer.claimRefundLease(id) == 0) {
             throw BusinessException.of(ErrorCode.REFUND_IN_PROGRESS, id);
         }
@@ -175,8 +176,7 @@ public class PaymentServiceImpl implements PaymentService {
             writer.releaseRefundLease(id);
             throw BusinessException.of(ErrorCode.REFUND_INVALID_STATE, current.getStatus());
         }
-        PaymentProvider provider = resolveRegisteredProvider(current.getProvider());
-        if (hasPriorRefundAttempt(id) && provider.refundSucceeded(current.getProviderIntentId(), current.getAmount()).orElse(false)) {
+        if (provider.refundSucceeded(current.getProviderIntentId(), current.getAmount()).orElse(false)) {
             return completeRefundResponse(id);
         }
         ProviderResult result = provider.refund(current.getId(), remaining,
@@ -190,11 +190,6 @@ public class PaymentServiceImpl implements PaymentService {
             }
         }
         return completeRefundResponse(id);
-    }
-
-    private boolean hasPriorRefundAttempt(UUID id) {
-        Integer attempts = repository.findCompensationAttempts(id);
-        return attempts != null && attempts > 0;
     }
 
     private PaymentResponse completeRefundResponse(UUID id) {

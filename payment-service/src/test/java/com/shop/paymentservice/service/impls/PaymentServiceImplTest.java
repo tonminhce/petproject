@@ -262,12 +262,14 @@ class PaymentServiceImplTest {
     void refund_leaseHeld_throwsRefundInProgressWithoutProviderCall() {
         when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
         when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(0);
+        when(provider.name()).thenReturn("mock");
 
         assertThatThrownBy(() -> service.refund(PAYMENT_ID))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(ErrorCode.REFUND_IN_PROGRESS.getCode()));
-        verifyNoInteractions(provider);
+        verify(provider, never()).refund(any(), any(), any(), any());
+        verify(provider, never()).refundSucceeded(any(), any());
         verify(writer, never()).completeRefund(any());
     }
 
@@ -322,10 +324,9 @@ class PaymentServiceImplTest {
     }
 
     @Test
-    void refund_firstAttempt_neverLooksUpTheProviderState() {
+    void refund_providerLookupUnknown_refundsWithTheDeterministicKey() {
         when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
         when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
-        when(repository.findCompensationAttempts(PAYMENT_ID)).thenReturn(0);
         when(provider.name()).thenReturn("mock");
         when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))
                 .thenReturn(PaymentProvider.ProviderResult.confirmed("mock-evt-4"));
@@ -333,7 +334,7 @@ class PaymentServiceImplTest {
 
         service.refund(PAYMENT_ID);
 
-        verify(provider, never()).refundSucceeded(any(), any());
+        verify(provider).refundSucceeded(null, AMOUNT);
         verify(provider).refund(PAYMENT_ID, AMOUNT, refundKey(), null);
     }
 
@@ -341,7 +342,6 @@ class PaymentServiceImplTest {
     void refund_indeterminateBefore_providerSaysSucceeded_completesWithoutProviderRefund() {
         when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
         when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
-        when(repository.findCompensationAttempts(PAYMENT_ID)).thenReturn(1);
         when(provider.name()).thenReturn("mock");
         when(provider.refundSucceeded(null, AMOUNT)).thenReturn(Optional.of(true));
         when(writer.completeRefund(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.REFUNDED)));
@@ -358,7 +358,6 @@ class PaymentServiceImplTest {
     void refund_indeterminateBefore_providerSaysNotSucceeded_retriesWithTheSameKey() {
         when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment(PaymentStatus.CAPTURED)));
         when(writer.claimRefundLease(PAYMENT_ID)).thenReturn(1);
-        when(repository.findCompensationAttempts(PAYMENT_ID)).thenReturn(1);
         when(provider.name()).thenReturn("mock");
         when(provider.refundSucceeded(null, AMOUNT)).thenReturn(Optional.of(false));
         when(provider.refund(PAYMENT_ID, AMOUNT, refundKey(), null))

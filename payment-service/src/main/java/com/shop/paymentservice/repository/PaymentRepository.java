@@ -35,9 +35,6 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
     @Query(value = "UPDATE payments SET refund_lease_until = now() + interval '2 minutes' WHERE id = :id AND status IN ('CAPTURED', 'PARTIALLY_REFUNDED') AND deleted = false AND (refund_lease_until IS NULL OR refund_lease_until < now())", nativeQuery = true)
     int claimRefundLease(@Param("id") UUID id);
 
-    @Query(value = "SELECT compensation_attempts FROM payments WHERE id = :id", nativeQuery = true)
-    Integer findCompensationAttempts(@Param("id") UUID id);
-
     @Modifying
     @Query(value = "UPDATE payments SET refund_lease_until = NULL WHERE id = :id", nativeQuery = true)
     int releaseRefundLease(@Param("id") UUID id);
@@ -48,6 +45,7 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
             WHERE p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED')
               AND p.deleted = false
               AND c.refund_eligible
+              AND NOT p.compensation_manual_review
               AND (p.compensation_next_attempt_at IS NULL OR p.compensation_next_attempt_at <= now())
               AND (p.refund_lease_until IS NULL OR p.refund_lease_until < now())
             ORDER BY p.created_at
