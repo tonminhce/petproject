@@ -31,7 +31,7 @@ public class NotificationWriter {
 
     @Transactional
     public boolean markSending(UUID id, Instant heartbeatDeadline, Instant now) {
-        return repository.findById(id).map(n -> {
+        return repository.findByIdForUpdate(id).map(n -> {
             if (!claimable(n, now)) {
                 return false;
             }

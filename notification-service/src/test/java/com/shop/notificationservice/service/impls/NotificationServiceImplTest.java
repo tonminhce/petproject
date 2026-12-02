@@ -61,7 +61,7 @@ class NotificationServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new NotificationServiceImpl(repository, writer, sender, delivery, objectMapper, 900);
+        service = new NotificationServiceImpl(repository, writer, sender, delivery, objectMapper, 900, Runnable::run);
     }
 
     private OrderLifecycleEvent createdEvent() {
@@ -123,6 +123,37 @@ class NotificationServiceImplTest {
 
         verify(writer).markSending(eq(NOTIFICATION_ID), any(), any());
         verify(delivery).deliver(NOTIFICATION_ID);
+    }
+
+    @Test
+    void createdEvent_deliveryIsQueuedOnTheDeliveryExecutorNotRunOnTheCaller() {
+        java.util.List<Runnable> queued = new java.util.ArrayList<>();
+        service = new NotificationServiceImpl(repository, writer, sender, delivery, objectMapper, 900, queued::add);
+        when(repository.existsByEventId(EVENT_ID)).thenReturn(false);
+        when(sender.channel()).thenReturn(NotificationChannel.LOG);
+        when(writer.insert(any(Notification.class))).thenReturn(savedNotification());
+        when(writer.markSending(eq(NOTIFICATION_ID), any(), any())).thenReturn(true);
+
+        service.handle(createdEvent());
+
+        verify(delivery, never()).deliver(any());
+        assertThat(queued).hasSize(1);
+        queued.get(0).run();
+        verify(delivery).deliver(NOTIFICATION_ID);
+    }
+
+    @Test
+    void createdEvent_rejectedDeliveryLeavesTheClaimForTheRetryScheduler() {
+        service = new NotificationServiceImpl(repository, writer, sender, delivery, objectMapper, 900,
+                task -> { throw new java.util.concurrent.RejectedExecutionException("queue full"); });
+        when(repository.existsByEventId(EVENT_ID)).thenReturn(false);
+        when(sender.channel()).thenReturn(NotificationChannel.LOG);
+        when(writer.insert(any(Notification.class))).thenReturn(savedNotification());
+        when(writer.markSending(eq(NOTIFICATION_ID), any(), any())).thenReturn(true);
+
+        service.handle(createdEvent());
+
+        verify(delivery, never()).deliver(any());
     }
 
     @Test

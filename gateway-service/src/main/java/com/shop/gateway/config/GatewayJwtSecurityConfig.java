@@ -1,9 +1,11 @@
 package com.shop.gateway.config;
 
+import io.netty.channel.ChannelOption;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -12,7 +14,10 @@ import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.netty.http.client.HttpClient;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -36,7 +41,9 @@ public class GatewayJwtSecurityConfig {
     public ReactiveJwtDecoder reactiveJwtDecoder() {
         OAuth2TokenValidator<Jwt> chain = buildValidatorChain();
         return new LazyReactiveJwtDecoder(() -> {
-            NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withIssuerLocation(issuerUri).build();
+            NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withIssuerLocation(issuerUri)
+                    .webClient(discoveryWebClient())
+                    .build();
             decoder.setJwtValidator(chain);
             return decoder;
         });
@@ -67,6 +74,16 @@ public class GatewayJwtSecurityConfig {
         log.info("Gateway JWT client (azp) validation enabled for {}", properties.expectedClientIds());
 
         return new DelegatingOAuth2TokenValidator<>(validators);
+    }
+
+    static WebClient discoveryWebClient() {
+        Duration timeout = Duration.ofSeconds(5);
+        HttpClient httpClient = HttpClient.create()
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) timeout.toMillis())
+                .responseTimeout(timeout);
+        return WebClient.builder()
+                .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .build();
     }
 
     static OAuth2TokenValidator<Jwt> validatorFor(GatewayJwtProperties properties, String issuerUri) {

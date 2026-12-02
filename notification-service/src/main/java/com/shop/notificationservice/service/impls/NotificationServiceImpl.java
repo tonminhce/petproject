@@ -16,6 +16,7 @@ import com.shop.notificationservice.service.NotificationTemplates;
 import com.shop.notificationservice.service.NotificationWriter;
 import com.shop.notificationservice.service.sender.NotificationSender;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -25,6 +26,8 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 @Service
 @Slf4j
@@ -36,6 +39,7 @@ public class NotificationServiceImpl implements NotificationService {
     private final NotificationDeliveryService delivery;
     private final ObjectMapper objectMapper;
     private final long claimStaleSeconds;
+    private final Executor deliveryExecutor;
 
     public NotificationServiceImpl(NotificationRepository repository,
                                    NotificationWriter writer,
@@ -43,13 +47,15 @@ public class NotificationServiceImpl implements NotificationService {
                                    NotificationDeliveryService delivery,
                                    ObjectMapper objectMapper,
                                    @Value("${shop.notification.retry.stale-sending-seconds:900}")
-                                   long claimStaleSeconds) {
+                                   long claimStaleSeconds,
+                                   @Qualifier("notificationDeliveryExecutor") Executor deliveryExecutor) {
         this.repository = repository;
         this.writer = writer;
         this.sender = sender;
         this.delivery = delivery;
         this.objectMapper = objectMapper;
         this.claimStaleSeconds = claimStaleSeconds;
+        this.deliveryExecutor = deliveryExecutor;
     }
 
     @Override
@@ -86,10 +92,19 @@ public class NotificationServiceImpl implements NotificationService {
             return;
         }
         if (writer.markSending(saved.getId(), heartbeatDeadline(), Instant.now())) {
-            delivery.deliver(saved.getId());
+            dispatchDelivery(saved.getId());
         } else {
             log.info("Notification {} already claimed by another worker; skipping initial send",
                     saved.getId());
+        }
+    }
+
+    private void dispatchDelivery(UUID notificationId) {
+        try {
+            deliveryExecutor.execute(() -> delivery.deliver(notificationId));
+        } catch (RejectedExecutionException e) {
+            log.warn("Notification {} delivery rejected; the retry scheduler reclaims it after the heartbeat expires",
+                    notificationId);
         }
     }
 

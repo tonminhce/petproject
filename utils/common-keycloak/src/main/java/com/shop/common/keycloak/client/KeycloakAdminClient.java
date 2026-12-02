@@ -230,6 +230,24 @@ public class KeycloakAdminClient {
         }
     }
 
+    public void updateUserEmail(String userId, String email) {
+        String adminToken = getAdminAccessToken();
+        Map<String, Object> payload = Map.of("email", email);
+        try {
+            restClient.put().uri(usersEndpoint + "/" + userId)
+                    .header(HttpHeaders.AUTHORIZATION, BEARER + adminToken)
+                    .contentType(MediaType.APPLICATION_JSON).body(payload)
+                    .retrieve().toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            log.error("Keycloak update user email failed: {}", e.getResponseBodyAsString());
+            throw new KeycloakClientException(
+                    "Update user email failed: " + e.getResponseBodyAsString(),
+                    HttpStatus.valueOf(e.getStatusCode().value()),
+                    e
+            );
+        }
+    }
+
     public void disableUser(String userId) {
         updateUserEnabled(userId, false);
     }

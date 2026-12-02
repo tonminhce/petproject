@@ -5,12 +5,14 @@ import com.shop.notificationservice.entity.Notification;
 import com.shop.notificationservice.repository.NotificationRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.stereotype.Repository;
 import org.springframework.stereotype.Service;
 
@@ -82,7 +84,7 @@ class NotificationWriterTest {
     @Test
     void markSending_fromPending_claimsRowWithHeartbeat() {
         Notification n = row(NotificationStatus.PENDING);
-        when(repository.findById(n.getId())).thenReturn(Optional.of(n));
+        when(repository.findByIdForUpdate(n.getId())).thenReturn(Optional.of(n));
         Instant heartbeat = NOW.plusSeconds(900);
 
         boolean claimed = writer.markSending(n.getId(), heartbeat, NOW);
@@ -96,7 +98,7 @@ class NotificationWriterTest {
     @Test
     void markSending_fromRetryable_claimsRow() {
         Notification n = row(NotificationStatus.FAILED_RETRYABLE);
-        when(repository.findById(n.getId())).thenReturn(Optional.of(n));
+        when(repository.findByIdForUpdate(n.getId())).thenReturn(Optional.of(n));
 
         boolean claimed = writer.markSending(n.getId(), NOW.plusSeconds(900), NOW);
 
@@ -108,7 +110,7 @@ class NotificationWriterTest {
     void markSending_fromStaleSending_reclaimsRow() {
         Notification n = row(NotificationStatus.SENDING);
         n.setNextRetryAt(NOW.minusSeconds(1));
-        when(repository.findById(n.getId())).thenReturn(Optional.of(n));
+        when(repository.findByIdForUpdate(n.getId())).thenReturn(Optional.of(n));
 
         boolean claimed = writer.markSending(n.getId(), NOW.plusSeconds(900), NOW);
 
@@ -121,7 +123,7 @@ class NotificationWriterTest {
     void markSending_fromFreshSending_rejected() {
         Notification n = row(NotificationStatus.SENDING);
         n.setNextRetryAt(NOW.plusSeconds(900));
-        when(repository.findById(n.getId())).thenReturn(Optional.of(n));
+        when(repository.findByIdForUpdate(n.getId())).thenReturn(Optional.of(n));
 
         boolean claimed = writer.markSending(n.getId(), NOW.plusSeconds(1800), NOW);
 
@@ -137,7 +139,7 @@ class NotificationWriterTest {
                 NotificationStatus.SENT, NotificationStatus.SKIPPED,
                 NotificationStatus.FAILED_PERMANENT}) {
             Notification n = row(settled);
-            when(repository.findById(n.getId())).thenReturn(Optional.of(n));
+            when(repository.findByIdForUpdate(n.getId())).thenReturn(Optional.of(n));
 
             boolean claimed = writer.markSending(n.getId(), NOW.plusSeconds(900), NOW);
 
@@ -148,8 +150,16 @@ class NotificationWriterTest {
     }
 
     @Test
+    void markSending_readsTheRowWithAPessimisticWriteLock() throws NoSuchMethodException {
+        Lock lock = NotificationRepository.class.getMethod("findByIdForUpdate", UUID.class).getAnnotation(Lock.class);
+
+        assertThat(lock).isNotNull();
+        assertThat(lock.value()).isEqualTo(LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    @Test
     void markSending_unknownId_returnsFalse() {
-        when(repository.findById(any())).thenReturn(Optional.empty());
+        when(repository.findByIdForUpdate(any())).thenReturn(Optional.empty());
 
         assertThat(writer.markSending(UUID.randomUUID(), NOW.plusSeconds(900), NOW)).isFalse();
     }
