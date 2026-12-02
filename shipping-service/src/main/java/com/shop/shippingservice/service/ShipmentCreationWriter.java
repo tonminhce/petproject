@@ -32,6 +32,7 @@ public class ShipmentCreationWriter {
                 .attemptCount(0)
                 .nextAttemptAt(now)
                 .build();
+        task.claim(now);
         return taskRepository.saveAndFlush(task);
     }
 

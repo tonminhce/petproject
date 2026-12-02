@@ -7,7 +7,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.*;
-import org.hibernate.annotations.NaturalId;
 import org.hibernate.annotations.SQLRestriction;
 
 import java.util.HashSet;
@@ -40,7 +39,6 @@ public class User extends SoftDeletable {
     @Column(name = "user_name")
     private String username;
 
-    @NaturalId
     @NotBlank
     @Size(max = 50)
     @Email(message = "Input must be in Email format")

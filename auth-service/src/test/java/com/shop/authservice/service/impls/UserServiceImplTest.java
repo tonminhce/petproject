@@ -45,6 +45,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -393,6 +394,59 @@ class UserServiceImplTest {
 
         assertEquals("User restored successfully", userService.restore(userId));
         verify(keycloakAdminClient).enableUser("kc-123");
+    }
+
+    @Test
+    void deleteRestoresKeycloakAccountWhenTheLocalSoftDeleteAffectsNothing() {
+        User user = newUser();
+        user.setKeycloakUserId("kc-123");
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.softDelete(userId, "alice")).thenReturn(0);
+
+        assertThrows(BusinessException.class, () -> userService.delete(userId, "alice"));
+        verify(keycloakAdminClient).disableUser("kc-123");
+        verify(keycloakAdminClient).enableUser("kc-123");
+    }
+
+    @Test
+    void deleteRestoresKeycloakAccountWhenTheLocalSoftDeleteFails() {
+        User user = newUser();
+        user.setKeycloakUserId("kc-123");
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.softDelete(userId, "alice"))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("boom"));
+
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> userService.delete(userId, "alice"));
+        verify(keycloakAdminClient).enableUser("kc-123");
+    }
+
+    @Test
+    void restoreDisablesKeycloakAccountAgainWhenTheLocalRestoreAffectsNothing() {
+        User user = newUser();
+        user.setKeycloakUserId("kc-123");
+        when(userRepository.findByIdIncludingDeleted(userId)).thenReturn(Optional.of(user));
+        when(userRepository.restore(userId)).thenReturn(0);
+
+        assertThrows(BusinessException.class, () -> userService.restore(userId));
+        verify(keycloakAdminClient).enableUser("kc-123");
+        verify(keycloakAdminClient).disableUser("kc-123");
+    }
+
+    @Test
+    void identityProviderCallsAreNotMadeInsideADatabaseTransaction() throws NoSuchMethodException {
+        assertThat(UserServiceImpl.class.getMethod("delete", UUID.class, String.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
+        assertThat(UserServiceImpl.class.getMethod("restore", UUID.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
+        assertThat(UserServiceImpl.class.getMethod("resetPassword", com.shop.authservice.dto.request.ResetPasswordRequest.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
+    }
+
+    @Test
+    void forgotPasswordMailIsNotSentInsideADatabaseTransaction() throws NoSuchMethodException {
+        assertThat(UserServiceImpl.class.getMethod("forgotPassword", String.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
     }
 
     @Test

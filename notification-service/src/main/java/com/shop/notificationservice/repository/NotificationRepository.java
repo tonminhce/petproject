@@ -27,6 +27,10 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     Optional<Notification> findById(UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select n from Notification n where n.id = :id")
+    Optional<Notification> findByIdForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select n from Notification n
             where (n.status in :statuses and n.nextRetryAt <= :now)

@@ -118,8 +118,28 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public UserResponse update(UUID userId, UpdateUserRequest request) {
         User user = findUserOrThrow(userId);
+        String previousEmail = user.getEmail();
+        String requestedEmail = request.email();
+        boolean emailChanged = requestedEmail != null && !requestedEmail.equals(previousEmail);
+        if (emailChanged && user.getKeycloakUserId() != null) {
+            keycloakAdminClient.updateUserEmail(user.getKeycloakUserId(), requestedEmail);
+        }
         updateUserFields(user, request);
-        User saved = userRepository.save(user);
+        User saved;
+        try {
+            saved = userRepository.save(user);
+            userRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            if (emailChanged && user.getKeycloakUserId() != null) {
+                try {
+                    keycloakAdminClient.updateUserEmail(user.getKeycloakUserId(), previousEmail);
+                } catch (RuntimeException revertFailure) {
+                    log.error("Email change failed for user {} and Keycloak could not be reverted", userId, revertFailure);
+                }
+                throw BusinessException.conflict("auth.email.exists", requestedEmail);
+            }
+            throw e;
+        }
         return userMapper.toResponse(saved);
     }
 
@@ -143,25 +163,39 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
     public String delete(UUID id, String deletedBy) {
         User user = findUserOrThrow(id);
-        keycloakAdminClient.disableUser(user.getKeycloakUserId());
-        int affected = userRepository.softDelete(id, deletedBy);
+        String keycloakUserId = user.getKeycloakUserId();
+        keycloakAdminClient.disableUser(keycloakUserId);
+        int affected;
+        try {
+            affected = userRepository.softDelete(id, deletedBy);
+        } catch (RuntimeException e) {
+            revertKeycloakState(id, keycloakUserId, true);
+            throw e;
+        }
         if (affected == 0) {
+            revertKeycloakState(id, keycloakUserId, true);
             throw BusinessException.notFound("auth.user.not.found.for.update", id);
         }
         return "User deleted successfully";
     }
 
     @Override
-    @Transactional
     public String restore(UUID id) {
         User user = userRepository.findByIdIncludingDeleted(id)
                 .orElseThrow(() -> BusinessException.notFound("auth.user.not.found.for.update", id));
-        keycloakAdminClient.enableUser(user.getKeycloakUserId());
-        int affected = userRepository.restore(id);
+        String keycloakUserId = user.getKeycloakUserId();
+        keycloakAdminClient.enableUser(keycloakUserId);
+        int affected;
+        try {
+            affected = userRepository.restore(id);
+        } catch (RuntimeException e) {
+            revertKeycloakState(id, keycloakUserId, false);
+            throw e;
+        }
         if (affected == 0) {
+            revertKeycloakState(id, keycloakUserId, false);
             throw BusinessException.notFound("auth.user.not.found.for.update", id);
         }
         return "User restored successfully";
@@ -309,7 +343,6 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
     public void forgotPassword(String email) {
         if (email == null || email.isBlank()) {
             return;
@@ -340,7 +373,6 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
     public String resetPassword(ResetPasswordRequest request) {
         if (!request.newPassword().equals(request.confirmPassword())) {
             throw BusinessException.badRequest("auth.password.mismatch");
@@ -366,6 +398,19 @@ public class UserServiceImpl implements UserService {
 
         log.info("Password successfully reset for user {}", user.getUsername());
         return "Password reset successfully";
+    }
+
+    private void revertKeycloakState(UUID userId, String keycloakUserId, boolean wasEnabled) {
+        try {
+            if (wasEnabled) {
+                keycloakAdminClient.enableUser(keycloakUserId);
+            } else {
+                keycloakAdminClient.disableUser(keycloakUserId);
+            }
+        } catch (RuntimeException e) {
+            log.error("Local state change failed for user {} and Keycloak account {} could not be reverted",
+                    userId, keycloakUserId, e);
+        }
     }
 
     private void revokeSessions(String keycloakUserId) {
