@@ -58,7 +58,7 @@ public class BackofficeProductController {
             @RequestParam(defaultValue = "" + PageableConstant.MAX_PAGE_SIZE) int size) {
         ProductFilter filter = new ProductFilter(categoryId, brandId, status);
         return ApiResponse.ok(productService.findAllDetailAfter(filter, afterId,
-            Math.min(size, PageableConstant.MAX_PAGE_SIZE)));
+            Math.max(1, Math.min(size, PageableConstant.MAX_PAGE_SIZE))));
     }
 
     @PostMapping

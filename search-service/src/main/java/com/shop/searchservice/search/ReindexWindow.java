@@ -66,10 +66,16 @@ public class ReindexWindow {
     }
 
     public void close(Window open) {
+        Optional<GetResponse<Map>> control = readControl("Closing the reindex window failed")
+            .filter(c -> open.equals(windowOf(c.source())));
         try {
-            client.delete(d -> d.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID));
+            if (control.isPresent()) {
+                client.delete(d -> d.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID)
+                    .ifSeqNo(control.get().seqNo())
+                    .ifPrimaryTerm(control.get().primaryTerm()));
+            }
         } catch (ElasticsearchException ex) {
-            if (ex.status() != NOT_FOUND) {
+            if (ex.status() != NOT_FOUND && ex.status() != CONFLICT) {
                 log.warn("Closing the reindex window control document failed — it expires after {}", ttl, ex);
             }
         } catch (IOException ex) {
