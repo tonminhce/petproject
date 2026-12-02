@@ -1,0 +1,24 @@
+databaseChangeLog:
+  - changeSet:
+      id: 013-order-job-lease
+      author: shop-platform
+      changes:
+        - createTable:
+            tableName: order_job_lease
+            columns:
+              - column:
+                  name: name
+                  type: VARCHAR(100)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: holder
+                  type: VARCHAR(100)
+              - column:
+                  name: locked_until
+                  type: TIMESTAMPTZ
+                  constraints:
+                    nullable: false
+        - sql:
+            sql: INSERT INTO order_job_lease (name, locked_until) VALUES ('order-reconciliation', TIMESTAMPTZ '1970-01-01 00:00:00+00')

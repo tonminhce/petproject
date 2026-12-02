@@ -72,7 +72,7 @@ public class IdempotencyServiceImpl implements IdempotencyService {
             }
             return Optional.of(deserialize(existing.getResponseBody()));
         }
-        throw BusinessException.of(ErrorCode.ORDER_DUPLICATE_REQUEST, key);
+        throw BusinessException.of(ErrorCode.ORDER_IN_PROGRESS, key);
     }
 
     @Override

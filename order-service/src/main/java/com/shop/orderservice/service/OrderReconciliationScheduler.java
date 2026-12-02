@@ -12,7 +12,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -22,7 +21,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -41,17 +39,11 @@ public class OrderReconciliationScheduler {
     private final OrderEventPublisher orderEventPublisher;
     private final OrderConfirmMetrics confirmMetrics;
     private final TransactionTemplate transactionTemplate;
+    private final OrderStatusService orderStatusService;
     private final long stuckMinutes;
     private final int batchSize;
 
-    private static final ExecutorService RECONCILE_EXECUTOR =
-        Executors.newFixedThreadPool(
-            Math.max(2, Runtime.getRuntime().availableProcessors() * 2),
-            r -> {
-                Thread t = new Thread(r, "reconciliation-fanout");
-                t.setDaemon(true);
-                return t;
-            });
+    private static final ExecutorService RECONCILE_EXECUTOR = BoundedFanout.create("reconciliation-fanout");
 
     @Autowired
     public OrderReconciliationScheduler(OrderRepository orderRepository,
@@ -61,10 +53,11 @@ public class OrderReconciliationScheduler {
                                         OrderEventPublisher orderEventPublisher,
                                         OrderConfirmMetrics confirmMetrics,
                                         TransactionTemplate transactionTemplate,
+                                        OrderStatusService orderStatusService,
                                         @Value("${order.reconciliation.stuck-minutes:30}") long stuckMinutes,
                                         @Value("${order.reconciliation.batch-size:50}") int batchSize) {
         this(orderRepository, orderItemRepository, promotionClient, inventoryClient,
-             orderEventPublisher, confirmMetrics, transactionTemplate,
+             orderEventPublisher, confirmMetrics, transactionTemplate, orderStatusService,
              stuckMinutes, batchSize,  10_000L);
     }
 
@@ -77,7 +70,6 @@ public class OrderReconciliationScheduler {
         stuckPendingCountCache.invalidateForTest();
     }
 
-    @Scheduled(fixedDelayString = "${order.reconciliation.interval-ms:300000}")
     public void reconcileStuckOrders() {
         Instant cutoff = stuckCutoff();
         List<Order> candidates = orderRepository.findByStatusAndCreatedAtBefore(
@@ -147,6 +139,7 @@ public class OrderReconciliationScheduler {
     }
 
     private void autoConfirm(Order order) {
+        orderStatusService.validateTransition(order.getStatus(), OrderStatus.CONFIRMED);
         transactionTemplate.executeWithoutResult(tx -> {
             order.setConfirmedAt(Instant.now());
             order.setStatus(OrderStatus.CONFIRMED);
@@ -162,6 +155,7 @@ public class OrderReconciliationScheduler {
 
     private void autoCancel(Order order, String reason) {
         OrderStatus previousStatus = order.getStatus();
+        orderStatusService.validateTransition(previousStatus, OrderStatus.CANCELLED);
         transactionTemplate.executeWithoutResult(tx -> {
             order.setCancelledAt(Instant.now());
             order.setStatus(OrderStatus.CANCELLED);
@@ -227,6 +221,7 @@ public class OrderReconciliationScheduler {
                                  OrderEventPublisher orderEventPublisher,
                                  OrderConfirmMetrics confirmMetrics,
                                  TransactionTemplate transactionTemplate,
+                                 OrderStatusService orderStatusService,
                                  long stuckMinutes,
                                  int batchSize,
                                  long gaugeTtlMillis) {
@@ -237,6 +232,7 @@ public class OrderReconciliationScheduler {
         this.orderEventPublisher = orderEventPublisher;
         this.confirmMetrics = confirmMetrics;
         this.transactionTemplate = transactionTemplate;
+        this.orderStatusService = orderStatusService;
         this.stuckMinutes = stuckMinutes;
         this.batchSize = batchSize;
         this.stuckPendingCountCache = new MemoizedCount(gaugeTtlMillis, this::countStuckPending);

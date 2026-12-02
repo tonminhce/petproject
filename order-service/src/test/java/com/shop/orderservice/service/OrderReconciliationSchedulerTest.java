@@ -55,7 +55,7 @@ class OrderReconciliationSchedulerTest {
         confirmMetrics = new OrderConfirmMetrics(meterRegistry);
         TransactionTemplate txTemplate = new TransactionTemplate(mock(PlatformTransactionManager.class));
         scheduler = new OrderReconciliationScheduler(orderRepository, orderItemRepository,
-            promotionClient, inventoryClient, eventPublisher, confirmMetrics, txTemplate, 30, 50);
+            promotionClient, inventoryClient, eventPublisher, confirmMetrics, txTemplate, new com.shop.orderservice.service.impls.OrderStatusServiceImpl(), 30, 50);
         scheduler.registerStuckGauge();
     }
 

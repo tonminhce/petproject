@@ -62,6 +62,7 @@ class OrderReconciliationSchedulerChunkedTest {
         scheduler = new OrderReconciliationScheduler(
             orderRepository, orderItemRepository, promotionClient, inventoryClient,
             orderEventPublisher, confirmMetrics, txTemplate,
+            new com.shop.orderservice.service.impls.OrderStatusServiceImpl(),
              30L,  BATCH
         );
         ReflectionTestUtils.invokeMethod(scheduler, "registerStuckGauge");

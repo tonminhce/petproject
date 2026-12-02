@@ -21,7 +21,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 @Component
 @RequiredArgsConstructor
@@ -34,14 +33,7 @@ public class OrderCommitCoordinator {
     private final OrderConfirmMetrics confirmMetrics;
     private final CompensationFailureService compensationFailureService;
 
-    private static final ExecutorService COMMIT_EXECUTOR =
-        Executors.newFixedThreadPool(
-            Math.max(2, Runtime.getRuntime().availableProcessors() * 2),
-            r -> {
-                Thread t = new Thread(r, "commit-coordinator-fanout");
-                t.setDaemon(true);
-                return t;
-            });
+    private static final ExecutorService COMMIT_EXECUTOR = BoundedFanout.create("commit-coordinator-fanout");
 
     public CommitOutcome commitForConfirm(Order order, List<OrderItem> items) {
         List<CompensationTarget> committed = new ArrayList<>();

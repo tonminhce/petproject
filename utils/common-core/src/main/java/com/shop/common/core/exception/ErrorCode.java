@@ -75,6 +75,7 @@ public enum ErrorCode implements ErrorCatalog {
     ORDER_PROMOTION_INVALID("ORD-4008", "order.promotion.invalid", HttpStatus.BAD_REQUEST),
     ORDER_TAX_CALCULATION_FAILED("ORD-4009", "order.tax.calculation.failed", HttpStatus.BAD_REQUEST),
     ORDER_DUPLICATE_REQUEST("ORD-4010", "order.duplicate.request", HttpStatus.CONFLICT),
+    ORDER_IN_PROGRESS("ORD-4013", "order.in_progress", HttpStatus.CONFLICT),
     CONFIRM_COMMIT_FAILED("ORD-4011", "order.confirm.commit.failed", HttpStatus.CONFLICT),
     CAMPAIGN_NOT_FOUND("PRO-7001", "promotion.campaign.not.found", HttpStatus.NOT_FOUND),
     CAMPAIGN_ALREADY_EXISTS("PRO-7002", "promotion.campaign.already.exists", HttpStatus.CONFLICT),

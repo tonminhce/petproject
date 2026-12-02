@@ -26,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import com.shop.orderservice.entity.Order;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -198,5 +200,52 @@ class OrderCreateSagaTest {
         verify(stockReservationService).release(reservationId);
         verify(compensationFailureService).record(any(), eq(reservationId),
             eq(com.shop.orderservice.entity.FailedCompensation.KIND_RESERVATION_RELEASE), any());
+    }
+
+    @Test
+    void finalPersistFailureReleasesReservationsAndDeletesOrder() {
+        AtomicInteger saves = new AtomicInteger();
+        when(orderRepository.save(any())).thenAnswer(inv -> {
+            if (saves.incrementAndGet() > 1) {
+                throw new RuntimeException("final persist failed");
+            }
+            return inv.getArgument(0);
+        });
+        when(pricingService.calculate(any(), eq(userId), anyList(), any()))
+            .thenReturn(new PricingBreakdown(
+                BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN,
+                Map.of(productId, new ProductSnapshot(productId, "Widget", BigDecimal.TEN)),
+                promoReservationId));
+        when(stockReservationService.reserve(eq(productId), any())).thenReturn(reservationId);
+
+        assertThatThrownBy(() ->
+            saga.execute(userId, new OrderCreateRequest(null, "SAVE10"), "h13-final-key"))
+            .hasMessageContaining("final persist failed");
+
+        verify(stockReservationService).release(reservationId);
+        verify(promotionClient).release(promoReservationId);
+        verify(orderRepository).delete(any(Order.class));
+        verify(idempotencyService, never()).complete(any(), any(), any(), any(Integer.class));
+    }
+
+    @Test
+    void idempotencyCompleteFailureRollsBackAndCompensates() {
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(pricingService.calculate(any(), eq(userId), anyList(), any()))
+            .thenReturn(new PricingBreakdown(
+                BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN,
+                Map.of(productId, new ProductSnapshot(productId, "Widget", BigDecimal.TEN)),
+                promoReservationId));
+        when(stockReservationService.reserve(eq(productId), any())).thenReturn(reservationId);
+        doThrow(new IllegalStateException("idempotency row lost"))
+            .when(idempotencyService).complete(any(), any(), any(), any(Integer.class));
+
+        assertThatThrownBy(() ->
+            saga.execute(userId, new OrderCreateRequest(null, "SAVE10"), "h13-complete-key"))
+            .hasMessageContaining("idempotency row lost");
+
+        verify(stockReservationService).release(reservationId);
+        verify(promotionClient).release(promoReservationId);
+        verify(orderRepository).delete(any(Order.class));
     }
 }

@@ -11,6 +11,7 @@ import com.shop.orderservice.dto.internal.PromotionReserveRequest;
 import com.shop.orderservice.dto.internal.TaxCalculateRequest;
 import com.shop.orderservice.dto.internal.TaxCalculateResponse;
 import com.shop.orderservice.entity.CartItem;
+import com.shop.orderservice.service.BoundedFanout;
 import com.shop.orderservice.service.PricingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,7 +26,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 @Service
 @RequiredArgsConstructor
@@ -36,14 +36,7 @@ public class PricingServiceImpl implements PricingService {
     private final TaxServiceClient taxClient;
     private final PromotionServiceClient promotionClient;
 
-    private static final ExecutorService SNAPSHOT_EXECUTOR =
-        Executors.newFixedThreadPool(
-            Math.max(2, Runtime.getRuntime().availableProcessors() * 2),
-            r -> {
-                Thread t = new Thread(r, "pricing-snapshot-fanout");
-                t.setDaemon(true);
-                return t;
-            });
+    private static final ExecutorService SNAPSHOT_EXECUTOR = BoundedFanout.create("pricing-snapshot-fanout");
 
     @Override
     public PricingBreakdown calculate(UUID orderId, UUID userId, List<CartItem> items, String couponCode) {

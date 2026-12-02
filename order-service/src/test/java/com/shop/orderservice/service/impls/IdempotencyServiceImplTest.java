@@ -113,7 +113,7 @@ class IdempotencyServiceImplTest {
 
         assertThatThrownBy(() -> service.begin(key, actor, requestHash))
             .isInstanceOfSatisfying(BusinessException.class,
-                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4010"));
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4013"));
     }
 
 
@@ -138,7 +138,7 @@ class IdempotencyServiceImplTest {
 
         assertThatThrownBy(() -> service.begin(key, actor, requestHash))
             .isInstanceOfSatisfying(BusinessException.class,
-                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4010"));
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4013"));
     }
 
     @Test
