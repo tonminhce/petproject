@@ -76,6 +76,33 @@ class AudienceBoundaryTest {
     }
 
     @Test
+    @DisplayName("a disabled security layer does not bind an empty expected client id list")
+    void aDisabledSecurityLayerDoesNotBindAnEmptyExpectedClientIdList() {
+        runner.withPropertyValues(
+                        "shop.security.enabled=false",
+                        "shop.security.issuer-uri=" + ISSUER,
+                        "shop.security.expected-client-ids=")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(AudienceBoundary.class);
+                });
+    }
+
+    @Test
+    @DisplayName("an enabled security layer with an empty expected client id list fails fast")
+    void anEnabledSecurityLayerWithAnEmptyExpectedClientIdListFailsFast() {
+        runner.withPropertyValues(
+                        "shop.security.enabled=true",
+                        "shop.security.issuer-uri=" + ISSUER,
+                        "shop.security.expected-client-ids=",
+                        "shop.security.audience.enabled=false")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).hasStackTraceContaining("expectedClientIds");
+                });
+    }
+
+    @Test
     @DisplayName("an explicit operator list overrides the per-service audience")
     void anExplicitOperatorListOverridesThePerServiceAudience() {
         runner.withPropertyValues(
