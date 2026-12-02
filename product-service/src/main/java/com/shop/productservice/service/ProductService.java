@@ -16,6 +16,8 @@ public interface ProductService {
 
     PageResponse<ProductDetailResponse> findAllDetail(ProductFilter filter, Pageable pageable);
 
+    PageResponse<ProductDetailResponse> findAllDetailAfter(ProductFilter filter, UUID afterId, int size);
+
     ProductDetailResponse findById(UUID id);
 
     ProductDetailResponse findBySlug(String slug);

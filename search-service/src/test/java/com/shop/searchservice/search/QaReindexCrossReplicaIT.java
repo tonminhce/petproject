@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -63,8 +64,8 @@ class QaReindexCrossReplicaIT extends AbstractSearchIntegrationTest {
         ProductBackofficeClient backoffice = mock(ProductBackofficeClient.class);
         ProductBackofficeClient.ProductSnapshot stale = snapshot(id, "title-v1", t1);
         ProductSearchService liveReplica = liveEventOnReindexingReplica ? replicaA : replicaB;
-        when(backoffice.fetchPage(anyInt(), anyInt())).thenAnswer(inv -> {
-            int page = inv.getArgument(0);
+        when(backoffice.fetchAfter(any(), anyInt())).thenAnswer(inv -> {
+            int page = inv.getArgument(0) == null ? 0 : 1;
             if (page == 0) {
                 return new PageResponse<>(List.of(stale), 0, 100, 1, 2, true, false);
             }

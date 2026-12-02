@@ -21,7 +21,6 @@ import java.util.function.Function;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
@@ -41,7 +40,7 @@ class ReindexServiceTest {
 
     @Test
     void dryRun_esErrorOnAliasLookup_mapsTo503Srh12002() throws IOException {
-        when(productClient.fetchPage(anyInt(), eq(ReindexServiceImpl.SOURCE_PAGE_SIZE)))
+        when(productClient.fetchAfter(any(), eq(ReindexServiceImpl.SOURCE_PAGE_SIZE)))
             .thenReturn(PageResponse.of(List.of(), 0, ReindexServiceImpl.SOURCE_PAGE_SIZE, 0));
 
         ElasticsearchException esError = new ElasticsearchException("indices.get_alias",

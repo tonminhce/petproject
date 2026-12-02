@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 @RequiredArgsConstructor
@@ -55,7 +56,7 @@ public class ReindexServiceImpl implements ReindexService {
     }
 
     private ReindexResponse dryRun(long start) {
-        long count = streamSource((page, snapshots) -> {});
+        long count = streamSource(snapshots -> {});
         return new ReindexResponse(count, currentAliasTarget(), System.currentTimeMillis() - start);
     }
 
@@ -64,9 +65,17 @@ public class ReindexServiceImpl implements ReindexService {
         createIndex(newIndex);
         ReindexWindow.Window open = window.open(newIndex);
         try {
-            long indexed = streamSource((page, snapshots) -> bulkIndex(newIndex, snapshots));
+            long indexed = streamSource(snapshots -> {
+                bulkIndex(newIndex, snapshots);
+                if (!window.renew(open)) {
+                    throw windowLost(newIndex, open);
+                }
+            });
             replayDeletions(newIndex, open);
             refresh(newIndex);
+            if (!window.isOpen(open)) {
+                throw windowLost(newIndex, open);
+            }
 
             swapAlias(newIndex);
             deleteSupersededIndices(newIndex);
@@ -76,6 +85,21 @@ public class ReindexServiceImpl implements ReindexService {
             return new ReindexResponse(indexed, newIndex, System.currentTimeMillis() - start);
         } finally {
             window.close(open);
+        }
+    }
+
+    private BusinessException windowLost(String newIndex, ReindexWindow.Window open) {
+        log.error("Reindex window {} expired or was taken over — aborting before alias swap", open.id());
+        deleteAbandonedIndex(newIndex);
+        return BusinessException.of(ErrorCode.SEARCH_QUERY_FAILED);
+    }
+
+    private void deleteAbandonedIndex(String newIndex) {
+        try {
+            client.indices().delete(d -> d.index(newIndex));
+            log.warn("Deleted abandoned reindex index {}", newIndex);
+        } catch (IOException | ElasticsearchException ex) {
+            log.error("Deleting abandoned index {} failed", newIndex, ex);
         }
     }
 
@@ -109,23 +133,18 @@ public class ReindexServiceImpl implements ReindexService {
         return BusinessException.of(ErrorCode.SEARCH_QUERY_FAILED);
     }
 
-    private long streamSource(SourcePageSink sink) {
+    private long streamSource(Consumer<List<ProductBackofficeClient.ProductSnapshot>> sink) {
         long count = 0;
-        int page = 0;
-        var current = productClient.fetchPage(page, SOURCE_PAGE_SIZE);
+        UUID after = null;
         while (true) {
-            sink.accept(page, current.content());
+            var current = productClient.fetchAfter(after, SOURCE_PAGE_SIZE);
+            sink.accept(current.content());
             count += current.content().size();
             if (Boolean.TRUE.equals(current.last()) || current.content().isEmpty()) {
                 return count;
             }
-            current = productClient.fetchPage(++page, SOURCE_PAGE_SIZE);
+            after = current.content().get(current.content().size() - 1).id();
         }
-    }
-
-    @FunctionalInterface
-    private interface SourcePageSink {
-        void accept(int page, List<ProductBackofficeClient.ProductSnapshot> snapshots);
     }
 
     private void bulkIndex(String newIndex, List<ProductBackofficeClient.ProductSnapshot> snapshots) {

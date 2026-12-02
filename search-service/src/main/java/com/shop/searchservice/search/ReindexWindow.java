@@ -9,11 +9,12 @@ import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import com.shop.common.core.exception.BusinessException;
 import com.shop.common.core.exception.ErrorCode;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -23,7 +24,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class ReindexWindow {
 
@@ -36,6 +36,17 @@ public class ReindexWindow {
     private static final int CONFLICT = 409;
 
     private final ElasticsearchClient client;
+    private final Duration ttl;
+
+    @Autowired
+    public ReindexWindow(ElasticsearchClient client) {
+        this(client, ReindexLease.TTL);
+    }
+
+    ReindexWindow(ElasticsearchClient client, Duration ttl) {
+        this.client = client;
+        this.ttl = ttl;
+    }
 
     public record Window(String index, long id) {
     }
@@ -44,18 +55,14 @@ public class ReindexWindow {
     }
 
     public Window open(String index) {
-        long id = System.currentTimeMillis();
-        Map<String, Object> control = new HashMap<>();
-        control.put("kind", KIND_WINDOW);
-        control.put("target", index);
-        control.put("windowId", id);
-        control.put("expiresAt", Instant.now().plus(ReindexLease.TTL).toString());
+        Window window = new Window(index, System.currentTimeMillis());
         try {
-            client.index(i -> i.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID).document(control));
+            client.index(i -> i.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID)
+                .document(controlDocument(window, Instant.now().plus(ttl))));
         } catch (IOException | ElasticsearchException ex) {
             throw failure("Opening the reindex window failed", ex);
         }
-        return new Window(index, id);
+        return window;
     }
 
     public void close(Window open) {
@@ -63,12 +70,10 @@ public class ReindexWindow {
             client.delete(d -> d.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID));
         } catch (ElasticsearchException ex) {
             if (ex.status() != NOT_FOUND) {
-                log.warn("Closing the reindex window control document failed — it expires after {}",
-                    ReindexLease.TTL, ex);
+                log.warn("Closing the reindex window control document failed — it expires after {}", ttl, ex);
             }
         } catch (IOException ex) {
-            log.warn("Closing the reindex window control document failed — it expires after {}",
-                ReindexLease.TTL, ex);
+            log.warn("Closing the reindex window control document failed — it expires after {}", ttl, ex);
         }
         try {
             client.deleteByQuery(d -> d.index(ReindexLease.LOCK_INDEX)
@@ -80,26 +85,35 @@ public class ReindexWindow {
     }
 
     public Optional<Window> current() {
-        GetResponse<Map> control;
+        return readControl("Reading the reindex window failed")
+            .filter(control -> !isExpired(control.source()))
+            .map(control -> windowOf(control.source()));
+    }
+
+    public boolean renew(Window open) {
+        Optional<GetResponse<Map>> control = readControl("Renewing the reindex window failed")
+            .filter(c -> !isExpired(c.source()) && open.equals(windowOf(c.source())));
+        if (control.isEmpty()) {
+            return false;
+        }
         try {
-            control = client.get(g -> g.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID), Map.class);
+            client.index(i -> i.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID)
+                .document(controlDocument(open, Instant.now().plus(ttl)))
+                .ifSeqNo(control.get().seqNo())
+                .ifPrimaryTerm(control.get().primaryTerm()));
+            return true;
         } catch (ElasticsearchException ex) {
-            if (ex.status() == NOT_FOUND) {
-                return Optional.empty();
+            if (ex.status() == CONFLICT) {
+                return false;
             }
-            throw failure("Reading the reindex window failed", ex);
+            throw failure("Renewing the reindex window failed", ex);
         } catch (IOException ex) {
-            throw failure("Reading the reindex window failed", ex);
+            throw failure("Renewing the reindex window failed", ex);
         }
-        if (!control.found()) {
-            return Optional.empty();
-        }
-        Map<?, ?> source = control.source();
-        if (Instant.parse(String.valueOf(source.get("expiresAt"))).isBefore(Instant.now())) {
-            return Optional.empty();
-        }
-        return Optional.of(new Window(String.valueOf(source.get("target")),
-            ((Number) source.get("windowId")).longValue()));
+    }
+
+    public boolean isOpen(Window open) {
+        return current().filter(open::equals).isPresent();
     }
 
     public void recordDeletion(Window open, UUID productId, Long version) {
@@ -178,6 +192,37 @@ public class ReindexWindow {
         return deletions;
     }
 
+    private Optional<GetResponse<Map>> readControl(String operation) {
+        try {
+            GetResponse<Map> control = client.get(g -> g.index(ReindexLease.LOCK_INDEX).id(CONTROL_ID), Map.class);
+            return control.found() ? Optional.of(control) : Optional.empty();
+        } catch (ElasticsearchException ex) {
+            if (ex.status() == NOT_FOUND) {
+                return Optional.empty();
+            }
+            throw failure(operation, ex);
+        } catch (IOException ex) {
+            throw failure(operation, ex);
+        }
+    }
+
+    private static Map<String, Object> controlDocument(Window window, Instant expiresAt) {
+        Map<String, Object> control = new HashMap<>();
+        control.put("kind", KIND_WINDOW);
+        control.put("target", window.index());
+        control.put("windowId", window.id());
+        control.put("expiresAt", expiresAt.toString());
+        return control;
+    }
+
+    private static boolean isExpired(Map<?, ?> source) {
+        return Instant.parse(String.valueOf(source.get("expiresAt"))).isBefore(Instant.now());
+    }
+
+    private static Window windowOf(Map<?, ?> source) {
+        return new Window(String.valueOf(source.get("target")), ((Number) source.get("windowId")).longValue());
+    }
+
     private static Query tombstonesOf(Window open) {
         return Query.of(q -> q.bool(b -> b
             .filter(f -> f.term(t -> t.field("kind").value(KIND_TOMBSTONE)))
@@ -192,4 +237,5 @@ public class ReindexWindow {
         log.error(message, ex);
         return BusinessException.of(ErrorCode.SEARCH_QUERY_FAILED);
     }
+
 }

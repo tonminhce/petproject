@@ -28,7 +28,9 @@ import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.AuditorAware;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -74,6 +76,21 @@ public class ProductServiceImpl implements ProductService {
     @Transactional(readOnly = true)
     public PageResponse<ProductDetailResponse> findAllDetail(ProductFilter filter, Pageable pageable) {
         Page<Product> page = repo.findAll(filterSpec(filter), pageable);
+        return PageResponse.of(
+            page.map(mapper::toDetailResponse).getContent(),
+            page.getNumber(),
+            page.getSize(),
+            page.getTotalElements());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ProductDetailResponse> findAllDetailAfter(ProductFilter filter, UUID afterId, int size) {
+        Specification<Product> spec = filterSpec(filter);
+        if (afterId != null) {
+            spec = spec.and((root, query, cb) -> cb.greaterThan(root.<UUID>get("id"), afterId));
+        }
+        Page<Product> page = repo.findAll(spec, PageRequest.of(0, size, Sort.by("id")));
         return PageResponse.of(
             page.map(mapper::toDetailResponse).getContent(),
             page.getNumber(),

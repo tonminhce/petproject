@@ -27,13 +27,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.serverError;
-import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -114,10 +116,8 @@ class ReindexIT extends AbstractSearchIntegrationTest {
         assertThat(((Number) doc.get("avgRating")).doubleValue()).isEqualTo(4.50d);
         assertThat(((Number) doc.get("ratingCount")).intValue()).isEqualTo(12);
 
-        productServer.verify(getRequestedFor(
-            urlEqualTo("/api/v1/backoffice/products?page=0&size=200&status=ACTIVE")));
-        productServer.verify(getRequestedFor(
-            urlEqualTo("/api/v1/backoffice/products?page=1&size=200&status=ACTIVE")));
+        productServer.verify(getRequestedFor(urlPathEqualTo(KEYSET_PATH)).withQueryParam("afterId", absent()));
+        productServer.verify(getRequestedFor(urlPathEqualTo(KEYSET_PATH)).withQueryParam("afterId", matching(".+")));
     }
 
     @Test
@@ -140,7 +140,7 @@ class ReindexIT extends AbstractSearchIntegrationTest {
     @DisplayName("second concurrent call is rejected with 409 SRH-12001 (in-process lock)")
     void concurrentSecondCallReturns409() throws Exception {
         stubPage(0, true, 1, snapshotJson(UUID.randomUUID(), "Slow Phone"));
-        productServer.stubFor(get(urlEqualTo("/api/v1/backoffice/products?page=0&size=200&status=ACTIVE"))
+        productServer.stubFor(get(urlPathEqualTo(KEYSET_PATH)).withQueryParam("afterId", absent())
             .willReturn(okJson(pageJson(0, 1, true, snapshotJson(UUID.randomUUID(), "Slow Phone")))
                 .withFixedDelay(800)));
 
@@ -165,7 +165,7 @@ class ReindexIT extends AbstractSearchIntegrationTest {
     void sourceFailureMidStreamKeepsAliasAndReturns503() throws Exception {
         Set<String> aliasBefore = aliasIndices();
         stubPage(0, false, 2, snapshotJson(UUID.randomUUID(), "iPhone 15"));
-        productServer.stubFor(get(urlEqualTo("/api/v1/backoffice/products?page=1&size=200&status=ACTIVE"))
+        productServer.stubFor(get(urlPathEqualTo(KEYSET_PATH)).withQueryParam("afterId", matching(".+"))
             .willReturn(serverError()));
 
         assertThatThrownBy(() -> reindexService.reindex(false))
@@ -180,7 +180,7 @@ class ReindexIT extends AbstractSearchIntegrationTest {
     void orphanFromFailedRunIsSkippedAndReapedByNextSuccess() throws Exception {
         int beforeMax = maxGeneration();
         stubPage(0, false, 2, snapshotJson(UUID.randomUUID(), "iPhone 15"));
-        productServer.stubFor(get(urlEqualTo("/api/v1/backoffice/products?page=1&size=200&status=ACTIVE"))
+        productServer.stubFor(get(urlPathEqualTo(KEYSET_PATH)).withQueryParam("afterId", matching(".+"))
             .willReturn(serverError()));
         assertThatThrownBy(() -> reindexService.reindex(false))
             .isInstanceOf(BusinessException.class);
@@ -240,10 +240,11 @@ class ReindexIT extends AbstractSearchIntegrationTest {
         return client.get(g -> g.index("products").id(productId.toString()), Map.class).version();
     }
 
-    private static final String PAGE_URI = "/api/v1/backoffice/products?page=%d&size=200&status=ACTIVE";
+    private static final String KEYSET_PATH = "/api/v1/backoffice/products/keyset";
 
     private void stubPage(int page, boolean last, int totalPages, String... snapshots) {
-        productServer.stubFor(get(urlEqualTo(PAGE_URI.formatted(page)))
+        productServer.stubFor(get(urlPathEqualTo(KEYSET_PATH))
+            .withQueryParam("afterId", page == 0 ? absent() : matching(".+"))
             .willReturn(okJson(pageJson(page, totalPages, last, snapshots))));
     }
 

@@ -266,6 +266,20 @@ class BackofficeProductControllerTest {
 
 
     @Test
+    void findAllAfter_serviceRole_passesCursorAndCapsSize() throws Exception {
+        UUID afterId = UUID.randomUUID();
+        when(productService.findAllDetailAfter(any(ProductFilter.class), eq(afterId), eq(200)))
+            .thenReturn(com.shop.common.core.viewmodel.PageResponse.of(List.of(), 0, 200, 0));
+
+        mockMvc.perform(get("/api/v1/backoffice/products/keyset")
+                .param("afterId", afterId.toString())
+                .param("size", "500")
+                .with(serviceClient()))
+            .andExpect(status().isOk());
+        verify(productService).findAllDetailAfter(any(ProductFilter.class), eq(afterId), eq(200));
+    }
+
+    @Test
     void findAll_customerRole_returns403() throws Exception {
         mockMvc.perform(get("/api/v1/backoffice/products").with(customer()))
             .andExpect(status().isForbidden());
