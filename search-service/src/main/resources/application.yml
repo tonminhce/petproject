@@ -19,6 +19,11 @@ shop:
       group-id: search-service
       auto-offset-reset: earliest
 
+  search:
+    index:
+      number-of-shards: ${SEARCH_INDEX_SHARDS:1}
+      number-of-replicas: ${SEARCH_INDEX_REPLICAS:1}
+
   services:
     product:
       url: ${PRODUCT_SERVICE_URL:http://localhost:8086}

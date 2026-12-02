@@ -20,3 +20,9 @@ databaseChangeLog:
   - include:
       file: changelog-007-product-outbox-claim-lease-owner.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changelog-008-product-version.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changelog-009-job-lease.yaml
+      relativeToChangelogFile: true

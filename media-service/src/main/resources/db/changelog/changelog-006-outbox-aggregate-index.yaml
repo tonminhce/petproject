@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - changeSet:
+      id: 006-outbox-aggregate-status-index
+      author: shop-platform
+      changes:
+        - createIndex:
+            tableName: outbox_events
+            indexName: idx_outbox_aggregate_status
+            columns:
+              - column: { name: aggregate_id }
+              - column: { name: status }

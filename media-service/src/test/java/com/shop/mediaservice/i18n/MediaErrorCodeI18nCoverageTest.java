@@ -21,7 +21,8 @@ class MediaErrorCodeI18nCoverageTest {
             "MED-12004",
             "MED-12005",
             "MED-12006",
-            "MED-12007");
+            "MED-12007",
+            "MED-12008");
 
     private static final String[] BUNDLES = {
             "/messages/messages_en.properties",

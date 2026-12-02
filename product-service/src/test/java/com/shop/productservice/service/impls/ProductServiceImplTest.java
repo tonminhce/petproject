@@ -241,7 +241,7 @@ class ProductServiceImplTest {
     @Test
     void delete_evictsOnlyAffectedCacheKeys() {
         Product existing = sampleProduct();
-        when(repo.findById(ID)).thenReturn(Optional.of(existing));
+        when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(existing));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.of(0));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("alice"));
         when(cacheManager.getCache("product")).thenReturn(productCache);
@@ -256,7 +256,7 @@ class ProductServiceImplTest {
     @Test
     void delete_softDeletesWithActorAndPublishes() {
         Product existing = sampleProduct();
-        when(repo.findById(ID)).thenReturn(Optional.of(existing));
+        when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(existing));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.of(0));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("alice"));
 
@@ -382,10 +382,8 @@ class ProductServiceImplTest {
 
     @Test
     void update_unknownMediaId_rejectedWithMed12004() {
-        Product existing = sampleProduct();
         ProductUpdateRequest req = new ProductUpdateRequest(null, null, null, null,
             null, null, null, null, MEDIA_ID, null, null, null, null, false);
-        when(repo.findById(ID)).thenReturn(Optional.of(existing));
         when(mediaHeadClient.exists(MEDIA_ID)).thenReturn(false);
 
         assertThatThrownBy(() -> service.update(ID, req))

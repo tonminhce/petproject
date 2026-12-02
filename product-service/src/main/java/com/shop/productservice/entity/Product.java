@@ -51,6 +51,10 @@ public class Product extends AbstractMappedEntity {
     @Column(name = "media_id")
     private UUID mediaId;
 
+    @Version
+    @Column(nullable = false)
+    private Long version;
+
     @Column(precision = 8, scale = 3)
     private BigDecimal weight;
 

@@ -30,6 +30,7 @@ import org.springframework.data.domain.AuditorAware;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -146,47 +147,49 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @CachePut(value = "product", key = "#id")
     public ProductDetailResponse update(UUID id, ProductUpdateRequest request) {
-        Product existing = repo.findById(id)
-            .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
-        if (request.slug() != null && repo.existsBySlugAndIdNot(request.slug(), id)) {
-            throw BusinessException.of(ErrorCode.PRODUCT_SLUG_EXISTS);
-        }
-        if (request.sku() != null && repo.existsBySkuAndIdNot(request.sku(), id)) {
-            throw BusinessException.of(ErrorCode.PRODUCT_SKU_EXISTS);
-        }
         assertMediaExists(request.mediaId());
-        String previousSlug = existing.getSlug();
 
-        ProductDetailResponse response = transactionTemplate.execute(status -> {
-            mapper.partialUpdate(existing, request);
-            if (request.categoryId() != null) {
-                Category category = categoryRepo.findById(request.categoryId())
-                    .orElseThrow(() -> BusinessException.of(ErrorCode.CATEGORY_NOT_FOUND, request.categoryId()));
-                existing.setCategory(category);
-            }
-            if (request.brandId() != null) {
-                Brand brand = brandRepo.findById(request.brandId())
-                    .orElseThrow(() -> BusinessException.of(ErrorCode.BRAND_NOT_FOUND, request.brandId()));
-                existing.setBrand(brand);
-            }
-            Product saved = repo.save(existing);
-            evictProductSlug(previousSlug);
-            evictProductSlug(saved.getSlug());
-            publisher.publishUpdated(saved);
-            return mapper.toDetailResponse(saved);
-        });
+        ProductDetailResponse response;
+        try {
+            response = transactionTemplate.execute(status -> {
+                Product existing = repo.findById(id)
+                    .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
+                if (request.slug() != null && repo.existsBySlugAndIdNot(request.slug(), id)) {
+                    throw BusinessException.of(ErrorCode.PRODUCT_SLUG_EXISTS);
+                }
+                if (request.sku() != null && repo.existsBySkuAndIdNot(request.sku(), id)) {
+                    throw BusinessException.of(ErrorCode.PRODUCT_SKU_EXISTS);
+                }
+                String previousSlug = existing.getSlug();
+                mapper.partialUpdate(existing, request);
+                if (request.categoryId() != null) {
+                    Category category = categoryRepo.findById(request.categoryId())
+                        .orElseThrow(() -> BusinessException.of(ErrorCode.CATEGORY_NOT_FOUND, request.categoryId()));
+                    existing.setCategory(category);
+                }
+                if (request.brandId() != null) {
+                    Brand brand = brandRepo.findById(request.brandId())
+                        .orElseThrow(() -> BusinessException.of(ErrorCode.BRAND_NOT_FOUND, request.brandId()));
+                    existing.setBrand(brand);
+                }
+                Product saved = repo.save(existing);
+                evictProductSlug(previousSlug);
+                evictProductSlug(saved.getSlug());
+                publisher.publishUpdated(saved);
+                return mapper.toDetailResponse(saved);
+            });
+        } catch (ObjectOptimisticLockingFailureException concurrentUpdate) {
+            throw BusinessException.of(ErrorCode.PRODUCT_CONCURRENT_MODIFICATION, id);
+        }
         return Objects.requireNonNull(response);
     }
 
     @Override
     public void delete(UUID id) {
-        repo.findById(id)
-            .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
-        assertNoLiveStockReservations(id);
-
         transactionTemplate.executeWithoutResult(status -> {
-            Product existing = repo.findById(id)
+            Product existing = repo.findByIdForUpdate(id)
                 .orElseThrow(() -> BusinessException.of(ErrorCode.PRODUCT_NOT_FOUND, id));
+            assertNoLiveStockReservations(id);
             existing.markDeleted(AuditActor.require(auditorAware::getCurrentAuditor));
             repo.save(existing);
             var productCache = cacheManager.getCache("product");

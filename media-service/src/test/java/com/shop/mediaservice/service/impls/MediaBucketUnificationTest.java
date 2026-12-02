@@ -74,7 +74,7 @@ class MediaBucketUnificationTest {
         uploadService = new MediaUploadServiceImpl(
                 mediaRepository, storage, renderer, metadataInspector,
                 new MediaMetrics(new SimpleMeterRegistry()), properties,
-                transactionTemplate, mediaEvents);
+                transactionTemplate, mediaEvents, new java.util.concurrent.Semaphore(8));
         queryService = new MediaQueryServiceImpl(
                 mediaRepository, storage, new MediaMetrics(new SimpleMeterRegistry()), properties);
         purgeJob = new MediaPurgeJob(mediaRepository, storage, referenceChecker, properties);

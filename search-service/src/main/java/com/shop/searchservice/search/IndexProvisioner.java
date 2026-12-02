@@ -2,8 +2,8 @@ package com.shop.searchservice.search;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.mapping.Property;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class IndexProvisioner implements ApplicationRunner {
 
@@ -23,6 +22,16 @@ public class IndexProvisioner implements ApplicationRunner {
     public static final String INDEX_PATTERN = "products-v*";
 
     private final ElasticsearchClient client;
+    private final int numberOfShards;
+    private final int numberOfReplicas;
+
+    public IndexProvisioner(ElasticsearchClient client,
+            @Value("${shop.search.index.number-of-shards:1}") int numberOfShards,
+            @Value("${shop.search.index.number-of-replicas:1}") int numberOfReplicas) {
+        this.client = client;
+        this.numberOfShards = numberOfShards;
+        this.numberOfReplicas = numberOfReplicas;
+    }
 
     @Override
     public void run(ApplicationArguments args) {
@@ -39,7 +48,8 @@ public class IndexProvisioner implements ApplicationRunner {
                 .name(INDEX_TEMPLATE)
                 .indexPatterns("products-v*")
                 .template(ti -> ti
-                    .settings(s -> s.numberOfShards("1").numberOfReplicas("0"))
+                    .settings(s -> s.numberOfShards(String.valueOf(numberOfShards))
+                        .numberOfReplicas(String.valueOf(numberOfReplicas)))
                     .mappings(m -> m.properties(productMapping()))));
             log.info("Created index template {}", INDEX_TEMPLATE);
         }

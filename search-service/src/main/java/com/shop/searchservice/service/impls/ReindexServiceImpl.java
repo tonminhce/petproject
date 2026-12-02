@@ -5,6 +5,7 @@ import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.VersionType;
 import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
+import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import co.elastic.clients.elasticsearch.indices.update_aliases.Action;
 import com.shop.common.core.constants.PageableConstant;
 import com.shop.common.core.exception.BusinessException;
@@ -13,6 +14,8 @@ import com.shop.searchservice.client.ProductBackofficeClient;
 import com.shop.searchservice.dto.response.ReindexResponse;
 import com.shop.searchservice.search.IndexProvisioner;
 import com.shop.searchservice.search.ProductEventVersion;
+import com.shop.searchservice.search.ReindexLease;
+import com.shop.searchservice.search.ReindexWindow;
 import com.shop.searchservice.service.ProductDocuments;
 import com.shop.searchservice.service.ReindexService;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +25,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -31,21 +34,23 @@ public class ReindexServiceImpl implements ReindexService {
 
     static final int SOURCE_PAGE_SIZE = PageableConstant.MAX_PAGE_SIZE;
 
+    private static final int VERSION_CONFLICT = 409;
+    private static final int NOT_FOUND = 404;
+
     private final ElasticsearchClient client;
     private final ProductBackofficeClient productClient;
-
-    private final AtomicBoolean reindexInProgress = new AtomicBoolean(false);
+    private final ReindexLease lease;
+    private final ReindexWindow window;
 
     @Override
     public ReindexResponse reindex(boolean dryRun) {
-        if (!reindexInProgress.compareAndSet(false, true)) {
-            throw BusinessException.of(ErrorCode.SEARCH_REINDEX_IN_PROGRESS);
-        }
+        ReindexLease.Held held = lease.tryAcquire()
+            .orElseThrow(() -> BusinessException.of(ErrorCode.SEARCH_REINDEX_IN_PROGRESS));
         long start = System.currentTimeMillis();
         try {
             return dryRun ? dryRun(start) : fullReindex(start);
         } finally {
-            reindexInProgress.set(false);
+            lease.release(held);
         }
     }
 
@@ -57,16 +62,46 @@ public class ReindexServiceImpl implements ReindexService {
     private ReindexResponse fullReindex(long start) {
         String newIndex = nextIndexName();
         createIndex(newIndex);
+        window.open(newIndex);
+        try {
+            long indexed = streamSource((page, snapshots) -> bulkIndex(newIndex, snapshots));
+            replayDeletions(newIndex);
+            refresh(newIndex);
 
-        long indexed = streamSource((page, snapshots) -> bulkIndex(newIndex, snapshots));
-        refresh(newIndex);
+            swapAlias(newIndex);
+            deleteSupersededIndices(newIndex);
 
-        swapAlias(newIndex);
-        deleteSupersededIndices(newIndex);
+            log.info("Reindex complete: {} docs into {} in {}ms", indexed, newIndex,
+                System.currentTimeMillis() - start);
+            return new ReindexResponse(indexed, newIndex, System.currentTimeMillis() - start);
+        } finally {
+            window.close();
+        }
+    }
 
-        log.info("Reindex complete: {} docs into {} in {}ms", indexed, newIndex,
-            System.currentTimeMillis() - start);
-        return new ReindexResponse(indexed, newIndex, System.currentTimeMillis() - start);
+    private void replayDeletions(String newIndex) {
+        window.deletions().forEach((productId, version) -> deleteSuperseded(newIndex, productId, version));
+    }
+
+    private void deleteSuperseded(String newIndex, UUID productId, long version) {
+        try {
+            client.delete(d -> d.index(newIndex)
+                .id(productId.toString())
+                .version(version)
+                .versionType(VersionType.External));
+        } catch (ElasticsearchException ex) {
+            if (ex.status() == NOT_FOUND || ex.status() == VERSION_CONFLICT) {
+                return;
+            }
+            throw replayFailure(newIndex, productId, ex);
+        } catch (IOException ex) {
+            throw replayFailure(newIndex, productId, ex);
+        }
+    }
+
+    private BusinessException replayFailure(String newIndex, UUID productId, Exception ex) {
+        log.error("Replaying the delete of {} into {} failed — aborting before alias swap", productId, newIndex, ex);
+        return BusinessException.of(ErrorCode.SEARCH_QUERY_FAILED);
     }
 
     private long streamSource(SourcePageSink sink) {
@@ -107,11 +142,12 @@ public class ReindexServiceImpl implements ReindexService {
                 }));
             }
             BulkResponse response = client.bulk(builder.build());
-            if (response.errors()) {
-                response.items().stream()
-                    .filter(item -> item.error() != null)
-                    .forEach(item -> log.error("Bulk item failure for doc {}: {}", item.id(),
-                        item.error().reason()));
+            List<BulkResponseItem> failures = response.items().stream()
+                .filter(item -> item.error() != null && item.status() != VERSION_CONFLICT)
+                .toList();
+            if (!failures.isEmpty()) {
+                failures.forEach(item -> log.error("Bulk item failure for doc {}: {}", item.id(),
+                    item.error().reason()));
                 throw BusinessException.of(ErrorCode.SEARCH_QUERY_FAILED);
             }
         } catch (IOException | ElasticsearchException ex) {

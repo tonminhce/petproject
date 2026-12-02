@@ -8,11 +8,14 @@ import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesClient;
 import com.shop.common.core.exception.BusinessException;
 import com.shop.common.core.viewmodel.PageResponse;
 import com.shop.searchservice.client.ProductBackofficeClient;
+import com.shop.searchservice.search.ReindexLease;
+import com.shop.searchservice.search.ReindexWindow;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,7 +31,13 @@ class ReindexServiceTest {
 
     private final ElasticsearchClient client = mock(ElasticsearchClient.class);
     private final ProductBackofficeClient productClient = mock(ProductBackofficeClient.class);
-    private final ReindexServiceImpl service = new ReindexServiceImpl(client, productClient);
+    private final ReindexLease lease = mock(ReindexLease.class);
+    private final ReindexServiceImpl service = new ReindexServiceImpl(client, productClient, lease,
+        new ReindexWindow());
+
+    ReindexServiceTest() {
+        when(lease.tryAcquire()).thenReturn(Optional.of(new ReindexLease.Held(1L, 1L)));
+    }
 
     @Test
     void dryRun_esErrorOnAliasLookup_mapsTo503Srh12002() throws IOException {

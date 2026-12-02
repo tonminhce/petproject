@@ -26,6 +26,14 @@ class SearchIndexProvisioningIT extends AbstractSearchIntegrationTest {
     }
 
     @Test
+    void indexesAreProvisionedWithAReplicaByDefault() throws Exception {
+        String replicas = client.indices().getSettings(g -> g.index("products-v1"))
+            .get("products-v1").settings().index().numberOfReplicas();
+
+        assertThat(replicas).isEqualTo("1");
+    }
+
+    @Test
     void provisioningReRunIsIdempotent() throws Exception {
         indexProvisioner.provision();
 
