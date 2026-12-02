@@ -155,6 +155,7 @@ class ReservationCleanupSchedulerTest {
                 eq(UsageStatus.PENDING), any(Instant.class), any(PageRequest.class)))
             .thenReturn(List.of(pending(60)))
             .thenThrow(new IllegalStateException("db glitch"));
+        when(reservationRepository.claimForExpiry(any(UUID.class), any(), any(), any(Instant.class))).thenReturn(1);
 
         assertThatCode(() -> scheduler.releaseAllExpiredReservations())
             .doesNotThrowAnyException();

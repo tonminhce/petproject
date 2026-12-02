@@ -63,12 +63,21 @@ public class ReservationCleanupScheduler {
                 if (batch.isEmpty()) {
                     break;
                 }
+                int progressed = 0;
                 for (CouponUsageReservation reservation : batch) {
-                    if (expireWithRetry(reservation)) {
-                        expiredCounter.incrementAndGet();
+                    try {
+                        if (expireWithRetry(reservation)) {
+                            expiredCounter.incrementAndGet();
+                            progressed++;
+                        }
+                    } catch (RuntimeException ex) {
+                        log.warn("Expiring reservation {} failed - skipped until next cycle", reservation.getId(), ex);
                     }
                 }
                 total += batch.size();
+                if (progressed == 0) {
+                    break;
+                }
             }
             if (total > 0) {
                 log.info("Expired-reservation sweep expired {} reservation(s)", expiredCounter.get());
