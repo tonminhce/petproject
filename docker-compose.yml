@@ -584,6 +584,7 @@ services:
     environment:
       <<: [*jwt, *otel, *management]
       ELASTICSEARCH_URL: http://elasticsearch:9200
+      SEARCH_INDEX_REPLICAS: ${SEARCH_INDEX_REPLICAS:-0}
       ELASTICSEARCH_USERNAME: ${ES_ADMIN_USERNAME:?ES_ADMIN_USERNAME must be set}
       ELASTICSEARCH_PASSWORD: ${ES_ADMIN_PASSWORD:?ES_ADMIN_PASSWORD must be set}
       SHOP_KAFKA_BOOTSTRAP_SERVERS: kafka:9092

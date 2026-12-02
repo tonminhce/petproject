@@ -4,6 +4,7 @@ import com.shop.common.kafka.contract.KafkaTopicContract;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.common.kafka.consumer.BaseKafkaConsumer;
+import com.shop.common.kafka.consumer.PoisonRecordException;
 import com.shop.searchservice.service.ProductSearchService;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.messaging.MessageHeaders;
@@ -31,8 +32,7 @@ public class ProductSearchConsumer extends BaseKafkaConsumer<String, String> {
         try {
             event = decode(rawValue);
         } catch (Exception ex) {
-            log.error("Failed to decode product lifecycle payload — ack-skipping: {}", rawValue, ex);
-            return;
+            throw new PoisonRecordException("Undecodable product lifecycle payload", ex);
         }
         if (event == null) {
             return;

@@ -15,18 +15,23 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.domain.PageImpl;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.SliceImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -43,6 +48,7 @@ class ProductMediaSweepJobTest {
     @Mock ProductRepository productRepository;
     @Mock MediaHeadClient mediaHeadClient;
     @Mock ProductMediaService productMediaService;
+    @Mock JdbcTemplate jdbcTemplate;
 
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final ProductMetrics metrics = new ProductMetrics(registry, new NoCacheManager());
@@ -51,8 +57,10 @@ class ProductMediaSweepJobTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(jdbcTemplate.update(anyString(), any(), any(), any(), any())).thenReturn(1);
         properties = new ProductMediaSweepProperties(true, "0 0 3 * * *", 100);
-        job = new ProductMediaSweepJob(productRepository, mediaHeadClient, productMediaService, properties, metrics);
+        job = new ProductMediaSweepJob(productRepository, mediaHeadClient, productMediaService, properties, metrics,
+            jdbcTemplate);
     }
 
     private Product product(UUID mediaId) {
@@ -69,8 +77,8 @@ class ProductMediaSweepJobTest {
     }
 
     private void pageReturns(Product... products) {
-        when(productRepository.findByMediaIdIsNotNull(any(Pageable.class)))
-            .thenReturn(new PageImpl<>(List.of(products)));
+        when(productRepository.findByMediaIdIsNotNullOrderByIdAsc(any(Pageable.class)))
+            .thenReturn(new SliceImpl<>(List.of(products)));
     }
 
     private double checkedCount() {
@@ -85,7 +93,8 @@ class ProductMediaSweepJobTest {
     @DisplayName("disabled → early return, no repository interaction at all")
     void disabled_skipsCycleEntirely() {
         properties = new ProductMediaSweepProperties(false, "0 0 3 * * *", 100);
-        job = new ProductMediaSweepJob(productRepository, mediaHeadClient, productMediaService, properties, metrics);
+        job = new ProductMediaSweepJob(productRepository, mediaHeadClient, productMediaService, properties, metrics,
+            jdbcTemplate);
 
         job.sweep();
 
@@ -97,14 +106,14 @@ class ProductMediaSweepJobTest {
     @DisplayName("bounding/paging: queries exactly ONE page of size=limit; a full page is never followed by a second query")
     void paging_exactlyOnePageOfLimit_noPaginationLoop() {
         List<Product> fullPage = List.of(product(MEDIA_A), product(MEDIA_B));
-        var page = new PageImpl<>(fullPage, PageRequest.of(0, properties.limit()), 500);
-        when(productRepository.findByMediaIdIsNotNull(any(Pageable.class))).thenReturn(page);
+        var page = new SliceImpl<>(fullPage, PageRequest.of(0, properties.limit()), true);
+        when(productRepository.findByMediaIdIsNotNullOrderByIdAsc(any(Pageable.class))).thenReturn(page);
         when(mediaHeadClient.exists(any())).thenReturn(true);
 
         job.sweep();
 
-        verify(productRepository, times(1)).findByMediaIdIsNotNull(any(Pageable.class));
-        verify(productRepository).findByMediaIdIsNotNull(PageRequest.of(0, 100));
+        verify(productRepository, times(1)).findByMediaIdIsNotNullOrderByIdAsc(any(Pageable.class));
+        verify(productRepository).findByMediaIdIsNotNullOrderByIdAsc(PageRequest.of(0, 100));
         assertThat(checkedCount()).isEqualTo(2);
     }
 
@@ -162,6 +171,25 @@ class ProductMediaSweepJobTest {
     }
 
     @Test
+    @DisplayName("an optimistic-lock conflict skips that product and the cycle continues with the next row")
+    void optimisticConflict_skipsRowAndContinues() {
+        Product first = product(MEDIA_A);
+        Product second = product(MEDIA_B);
+        pageReturns(first, second);
+        when(mediaHeadClient.exists(MEDIA_A)).thenReturn(false);
+        when(mediaHeadClient.exists(MEDIA_B)).thenReturn(false);
+        when(productMediaService.clearReference(MEDIA_A))
+            .thenThrow(new OptimisticLockingFailureException("concurrent update"));
+        when(productMediaService.clearReference(MEDIA_B)).thenReturn(1);
+
+        assertThatCode(job::sweep).doesNotThrowAnyException();
+
+        verify(productMediaService).clearReference(MEDIA_B);
+        assertThat(checkedCount()).isEqualTo(2);
+        assertThat(clearedCount()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("clear failure (DB blip) mid-cycle also aborts the remaining cycle")
     void clearFailure_abortsRemainingCycle() {
         Product first = product(MEDIA_A);
@@ -175,6 +203,34 @@ class ProductMediaSweepJobTest {
 
         verify(mediaHeadClient, times(1)).exists(any());
         assertThat(clearedCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("keyset paging: the next cycle resumes strictly after the last id of the previous page")
+    void paging_resumesAfterTheLastIdOfThePreviousPage() {
+        Product first = product(MEDIA_A);
+        Product second = product(MEDIA_B);
+        when(productRepository.findByMediaIdIsNotNullOrderByIdAsc(any(Pageable.class)))
+            .thenReturn(new SliceImpl<>(List.of(first, second), PageRequest.of(0, properties.limit()), true));
+        when(productRepository.findByMediaIdIsNotNullAndIdGreaterThanOrderByIdAsc(any(UUID.class), any(Pageable.class)))
+            .thenReturn(new SliceImpl<>(List.of()));
+        when(mediaHeadClient.exists(any())).thenReturn(true);
+
+        job.sweep();
+        job.sweep();
+
+        verify(productRepository).findByMediaIdIsNotNullAndIdGreaterThanOrderByIdAsc(second.getId(),
+            PageRequest.of(0, 100));
+    }
+
+    @Test
+    @DisplayName("lease held by another replica → no repository page read, no HEAD checks")
+    void leaseHeldElsewhere_skipsCycle() {
+        when(jdbcTemplate.update(anyString(), any(), any(), any(), any())).thenReturn(0);
+
+        job.sweep();
+
+        verifyNoInteractions(productRepository, mediaHeadClient, productMediaService);
     }
 
     private static final class NoCacheManager implements org.springframework.cache.CacheManager {

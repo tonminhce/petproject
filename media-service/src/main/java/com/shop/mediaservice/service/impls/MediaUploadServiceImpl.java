@@ -34,6 +34,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 @Service
 @RequiredArgsConstructor
@@ -51,9 +52,23 @@ public class MediaUploadServiceImpl implements MediaUploadService {
     private final MediaProperties properties;
     private final TransactionTemplate transactionTemplate;
     private final MediaEventService mediaEvents;
+    private final Semaphore uploadPermits;
 
     @Override
     public MediaResponse upload(MultipartFile file) {
+        if (!uploadPermits.tryAcquire()) {
+            log.warn("Upload refused: all concurrent upload permits are in use");
+            metrics.recordUpload(MediaMetrics.OUTCOME_REJECTED);
+            throw BusinessException.of(ErrorCode.MEDIA_UPLOAD_BUSY);
+        }
+        try {
+            return store(file);
+        } finally {
+            uploadPermits.release();
+        }
+    }
+
+    private MediaResponse store(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             metrics.recordUpload(MediaMetrics.OUTCOME_REJECTED);
             throw BusinessException.of(ErrorCode.MEDIA_INVALID_FILE);

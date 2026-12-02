@@ -106,6 +106,7 @@ class ProductServiceImplDeleteGuardTest {
     void aProductWithoutLiveStockReservationsIsDeleted() {
         Product product = sampleProduct();
         when(repo.findById(ID)).thenReturn(Optional.of(product));
+        when(repo.findByIdForUpdate(ID)).thenReturn(Optional.of(product));
         when(inventoryReservationClient.activeReservationCount(ID)).thenReturn(OptionalLong.of(0));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("admin@example.com"));
 

@@ -46,6 +46,7 @@ public enum ErrorCode implements ErrorCatalog {
     PRODUCT_IN_USE("PRD-2010", "product.in.use", HttpStatus.CONFLICT),
     PRODUCT_REFERENCE_CHECK_UNAVAILABLE("PRD-2011", "product.reference.check.unavailable",
             HttpStatus.SERVICE_UNAVAILABLE),
+    PRODUCT_CONCURRENT_MODIFICATION("PRD-2012", "product.concurrent.modification", HttpStatus.CONFLICT),
 
     WAREHOUSE_NOT_FOUND("INV-3001", "warehouse.not.found", HttpStatus.NOT_FOUND),
     STOCK_INSUFFICIENT("INV-3002", "stock.insufficient", HttpStatus.CONFLICT),
@@ -131,7 +132,8 @@ public enum ErrorCode implements ErrorCatalog {
     MEDIA_NOT_FOUND("MED-12004", "media.not_found", HttpStatus.NOT_FOUND),
     MEDIA_ALREADY_DELETED("MED-12005", "media.already_deleted", HttpStatus.CONFLICT),
     MEDIA_STORAGE_UNAVAILABLE("MED-12006", "media.storage_unavailable", HttpStatus.SERVICE_UNAVAILABLE),
-    MEDIA_IN_USE("MED-12007", "media.in_use", HttpStatus.CONFLICT);
+    MEDIA_IN_USE("MED-12007", "media.in_use", HttpStatus.CONFLICT),
+    MEDIA_UPLOAD_BUSY("MED-12008", "media.upload_busy", HttpStatus.SERVICE_UNAVAILABLE);
 
     private final String code;
     private final String messageKey;

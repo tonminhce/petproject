@@ -14,3 +14,6 @@ databaseChangeLog:
   - include:
       file: changelog-005-media-outbox-claim-lease-owner.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changelog-006-outbox-aggregate-index.yaml
+      relativeToChangelogFile: true

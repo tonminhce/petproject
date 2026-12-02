@@ -11,6 +11,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,6 +23,52 @@ class ProductServiceFilterSpecIT extends AbstractIntegrationTest {
 
     @Autowired ProductService productService;
     @Autowired ProductRepository productRepository;
+
+    @Test
+    void findAllDetailAfter_keysetPaging_doesNotSkipRowsWhenAReadRowIsDeleted() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        List<UUID> ours = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            ours.add(productRepository.save(Product.builder()
+                .title("Keyset-" + i + "-" + suffix)
+                .slug("keyset-" + i + "-" + suffix)
+                .sku("KS-" + i + "-" + suffix)
+                .priceUnit(new BigDecimal("10.00"))
+                .quantity(1)
+                .status(ProductStatus.ACTIVE)
+                .build()).getId());
+        }
+
+        Set<UUID> seen = new HashSet<>();
+        UUID removed = null;
+        UUID after = null;
+        while (true) {
+            var page = productService.findAllDetailAfter(new ProductFilter(null, null, null), after, 2);
+            if (page.content().isEmpty()) {
+                break;
+            }
+            for (var row : page.content()) {
+                assertThat(seen.add(row.id())).as("keyset paging must not repeat rows").isTrue();
+                after = row.id();
+            }
+            if (removed == null) {
+                removed = ours.stream().filter(seen::contains).findFirst().orElse(null);
+                if (removed != null) {
+                    productRepository.deleteById(removed);
+                }
+            }
+            if (page.last()) {
+                break;
+            }
+        }
+
+        assertThat(removed).as("a row of this test must have been read before the deletion").isNotNull();
+        for (UUID id : ours) {
+            if (!id.equals(removed)) {
+                assertThat(seen).as("unread row %s must not be skipped", id).contains(id);
+            }
+        }
+    }
 
     @Test
     void findAll_withNullStatus_defaultsToActive_andHidesDraftRows() {

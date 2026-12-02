@@ -67,7 +67,7 @@ class MediaUploadServiceImplTest {
         service = new MediaUploadServiceImpl(
                 mediaRepository, storage, renderer, metadataInspector,
                 new MediaMetrics(new SimpleMeterRegistry()), properties,
-                transactionTemplate, mediaEvents);
+                transactionTemplate, mediaEvents, new java.util.concurrent.Semaphore(8));
     }
 
     private MultipartFile jpeg() {

@@ -48,6 +48,19 @@ public class BackofficeProductController {
         return ApiResponse.ok(productService.findAllDetail(filter, pageable));
     }
 
+    @GetMapping("/keyset")
+    @PreAuthorize("hasAnyRole('SERVICE','ADMIN')")
+    public ApiResponse<PageResponse<ProductDetailResponse>> findAllAfter(
+            @RequestParam(required = false) UUID categoryId,
+            @RequestParam(required = false) UUID brandId,
+            @RequestParam(required = false) ProductStatus status,
+            @RequestParam(required = false) UUID afterId,
+            @RequestParam(defaultValue = "" + PageableConstant.MAX_PAGE_SIZE) int size) {
+        ProductFilter filter = new ProductFilter(categoryId, brandId, status);
+        return ApiResponse.ok(productService.findAllDetailAfter(filter, afterId,
+            Math.max(1, Math.min(size, PageableConstant.MAX_PAGE_SIZE))));
+    }
+
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Audited(action = "product.create", resourceType = "product")
