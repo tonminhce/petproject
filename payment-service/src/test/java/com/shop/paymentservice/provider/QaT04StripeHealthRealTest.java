@@ -7,6 +7,7 @@ import org.springframework.boot.health.contributor.Status;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "QA_STRIPE_NETWORK", matches = "true")
 class QaT04StripeHealthRealTest {
 
     private static final String FAKE_TEST_KEY = "sk_test_QAINVALID0123456789abcdefGHIJ";
