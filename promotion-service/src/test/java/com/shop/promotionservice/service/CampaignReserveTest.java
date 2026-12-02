@@ -81,7 +81,7 @@ class CampaignReserveTest {
     private void stubHappyPath(Campaign campaign) {
         when(campaignRepository.findByCode(CODE)).thenReturn(Optional.of(campaign));
         when(campaignRepository.claimQuota(any(UUID.class), any(BigDecimal.class))).thenReturn(1);
-        when(reservationRepository.save(any(CouponUsageReservation.class)))
+        when(reservationRepository.saveAndFlush(any(CouponUsageReservation.class)))
             .thenAnswer(inv -> {
                 CouponUsageReservation r = inv.getArgument(0);
                 r.setId(UUID.randomUUID());
@@ -116,7 +116,7 @@ class CampaignReserveTest {
 
         assertThat(response.reservationId()).isEqualTo(existing.getId());
         verify(reservationRepository).findByOrderId(orderId);
-        verify(reservationRepository, never()).save(any());
+        verify(reservationRepository, never()).saveAndFlush(any());
         verifyNoInteractions(eventPublisher);
     }
 
@@ -134,7 +134,7 @@ class CampaignReserveTest {
         assertThatThrownBy(() -> service.reserve(CODE, request("299.99")))
             .isInstanceOfSatisfying(BusinessException.class, ex ->
                 assertThat(ex.getErrorCode()).isEqualTo("PRO-7012"));
-        verify(reservationRepository, never()).save(any());
+        verify(reservationRepository, never()).saveAndFlush(any());
         verifyNoInteractions(eventPublisher);
     }
 
@@ -207,6 +207,7 @@ class CampaignReserveTest {
     @DisplayName("per-user quota claim refused → PER_USER_LIMIT_EXCEEDED (PRO-7006)")
     void perUserLimitReachedThrowsPerUserLimitExceeded() {
         when(campaignRepository.findByCode(CODE)).thenReturn(Optional.of(activeCampaign()));
+        when(campaignRepository.claimQuota(campaignId, new BigDecimal("20.00"))).thenReturn(1);
         when(campaignUserUsageRepository.claimQuota(campaignId, userId, 1)).thenReturn(0);
 
         assertThatThrownBy(() -> service.reserve(CODE, request("199.99")))
@@ -214,8 +215,8 @@ class CampaignReserveTest {
                 assertThat(ex.getErrorCode()).isEqualTo("PRO-7006");
                 assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
             });
+        verify(campaignRepository).claimQuota(campaignId, new BigDecimal("20.00"));
         verify(campaignUserUsageRepository).claimQuota(campaignId, userId, 1);
-        verify(campaignRepository, never()).claimQuota(any(), any());
         verifyNoInteractions(eventPublisher);
     }
 
@@ -237,7 +238,6 @@ class CampaignReserveTest {
     void maxRedemptionsReachedThrowsBudgetExhausted() {
         Campaign campaign = baseCampaign().maxRedemptions(10).build();
         when(campaignRepository.findByCode(CODE)).thenReturn(Optional.of(campaign));
-        when(campaignUserUsageRepository.claimQuota(campaignId, userId, 1)).thenReturn(1);
         when(campaignRepository.claimQuota(campaignId, new BigDecimal("20.00"))).thenReturn(0);
 
         assertThatThrownBy(() -> service.reserve(CODE, request("199.99")))
@@ -255,7 +255,6 @@ class CampaignReserveTest {
     void budgetExceededThrowsBudgetExhausted() {
         Campaign campaign = baseCampaign().totalBudget(new BigDecimal("100.00")).build();
         when(campaignRepository.findByCode(CODE)).thenReturn(Optional.of(campaign));
-        when(campaignUserUsageRepository.claimQuota(campaignId, userId, 1)).thenReturn(1);
         when(campaignRepository.claimQuota(campaignId, new BigDecimal("20.00"))).thenReturn(0);
 
         assertThatThrownBy(() -> service.reserve(CODE, request("199.99")))
@@ -292,7 +291,7 @@ class CampaignReserveTest {
 
         org.mockito.ArgumentCaptor<CouponUsageReservation> captor =
             org.mockito.ArgumentCaptor.forClass(CouponUsageReservation.class);
-        verify(reservationRepository).save(captor.capture());
+        verify(reservationRepository).saveAndFlush(captor.capture());
         CouponUsageReservation saved = captor.getValue();
         assertThat(saved.getCampaignId()).isEqualTo(campaignId);
         assertThat(saved.getUserId()).isEqualTo(userId);
