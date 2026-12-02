@@ -2,7 +2,13 @@ package com.shop.paymentservice.config;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
+
+import java.io.IOException;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -78,6 +84,24 @@ class PaymentStripePropertiesTest {
         PaymentStripeProperties props = PaymentStripeProperties.of(
                 "sk_test_123", "whsec_123", " ", "", false);
         assertThat(props.apiVersion()).isEqualTo("2024-06-20");
+    }
+
+    @Test
+    void liveKeyIsNeverTreatedAsSandbox() {
+        PaymentStripeProperties live = new PaymentStripeProperties(
+                "sk_live_123", "whsec_123", "2024-06-20", "", false, true, true, "pm_card_visa");
+        assertThat(live.isSandbox()).isFalse();
+    }
+
+    @Test
+    void shippedYamlDefaultsDisableSandboxAndAutoConfirm() throws IOException {
+        List<PropertySource<?>> sources = new YamlPropertySourceLoader()
+                .load("application", new ClassPathResource("application.yml"));
+        PropertySource<?> yaml = sources.get(0);
+        assertThat(yaml.getProperty("shop.payment.stripe.sandbox"))
+                .isEqualTo("${SHOP_PAYMENT_STRIPE_SANDBOX:false}");
+        assertThat(yaml.getProperty("shop.payment.stripe.auto-confirm-sandbox"))
+                .isEqualTo("${SHOP_PAYMENT_STRIPE_AUTO_CONFIRM_SANDBOX:false}");
     }
 
     @EnableConfigurationProperties(PaymentStripeProperties.class)

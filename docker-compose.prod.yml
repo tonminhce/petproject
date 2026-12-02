@@ -64,6 +64,8 @@ services:
     environment:
       <<: *audit-env
       SHOP_PAYMENT_PRODUCTION_MODE: "true"
+      SHOP_PAYMENT_STRIPE_SANDBOX: "false"
+      SHOP_PAYMENT_STRIPE_AUTO_CONFIRM_SANDBOX: "false"
 
   shipping-service:
     <<: *audit-volume
