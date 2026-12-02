@@ -161,11 +161,12 @@ public class OrderReconciliationScheduler {
     }
 
     private void autoCancel(Order order, String reason) {
+        OrderStatus previousStatus = order.getStatus();
         transactionTemplate.executeWithoutResult(tx -> {
             order.setCancelledAt(Instant.now());
             order.setStatus(OrderStatus.CANCELLED);
             orderRepository.save(order);
-            orderEventPublisher.publishCancelled(order);
+            orderEventPublisher.publishCancelled(order, previousStatus);
         });
         if (reason == null) {
             log.info("AUTO_CANCELLED_BY_RECON order={}", order.getId());

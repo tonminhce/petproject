@@ -3,7 +3,9 @@ package com.shop.orderservice.kafka;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.common.kafka.consumer.PoisonRecordException;
+import com.shop.orderservice.repository.OrderRepository;
 import com.shop.orderservice.service.OrderService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +31,7 @@ class PaymentLifecycleConsumerTest {
     private static final UUID PAYMENT_ID = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
     @Mock OrderService orderService;
+    @Mock OrderRepository orderRepository;
 
     private PaymentLifecycleConsumer consumer;
 
@@ -36,7 +39,7 @@ class PaymentLifecycleConsumerTest {
 
     @BeforeEach
     void setUp() {
-        consumer = new PaymentLifecycleConsumer(orderService);
+        consumer = new PaymentLifecycleConsumer(orderService, orderRepository, new SimpleMeterRegistry());
     }
 
     private PaymentLifecycleEvent paymentCapturedEvent() {

@@ -1,6 +1,7 @@
 package com.shop.paymentservice.provider;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface PaymentProvider {
@@ -13,6 +14,10 @@ public interface PaymentProvider {
 
     default ProviderResult refund(UUID paymentId, BigDecimal amount, String idempotencyKey, String providerIntentId) {
         return refund(paymentId, amount, idempotencyKey);
+    }
+
+    default Optional<Boolean> refundSucceeded(String providerIntentId, BigDecimal amount) {
+        return Optional.empty();
     }
 
     enum Outcome {

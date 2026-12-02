@@ -54,3 +54,11 @@ spec:
           annotations:
             summary: "HikariCP pool saturation on {{ $labels.application }}"
             description: "Hikari connection pool usage on {{ $labels.application }} ({{ $labels.instance }}) exceeds 90% capacity."
+        - alert: CapturedPaymentOnCancelledOrder
+          expr: payment_compensation_pending > 0 or payment_compensation_manual_review > 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Captured payment on a cancelled order awaits automatic refund"
+            description: "payment_compensation_pending or payment_compensation_manual_review is above 0 for 15 minutes. A captured payment belongs to a cancelled order and was not refunded; inspect payment_order_cancellation and payments."

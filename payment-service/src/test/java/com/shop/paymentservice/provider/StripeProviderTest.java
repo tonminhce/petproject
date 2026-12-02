@@ -5,11 +5,13 @@ import com.stripe.exception.CardException;
 import com.stripe.exception.IdempotencyException;
 import com.stripe.model.PaymentIntent;
 import com.stripe.model.PaymentIntentSearchResult;
+import com.stripe.model.RefundCollection;
 import com.stripe.model.Refund;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.PaymentIntentSearchParams;
 import com.stripe.param.RefundCreateParams;
+import com.stripe.param.RefundListParams;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -304,5 +306,65 @@ class StripeProviderTest {
     @Test
     void nameIsStripe() {
         assertThat(provider.name()).isEqualTo("stripe");
+    }
+
+    @Test
+    void refundSucceeded_succeededRefundCoversTheAmount_returnsTrue() throws Exception {
+        paymentIntentStatic.when(() -> PaymentIntent.retrieve(eq("pi_lookup"), any(RequestOptions.class)))
+                .thenReturn(intent("pi_lookup", "succeeded"));
+        refundStatic.when(() -> Refund.list(any(RefundListParams.class), any(RequestOptions.class)))
+                .thenReturn(refunds(refund("re_1", "succeeded", 9800L)));
+
+        assertThat(provider.refundSucceeded("pi_lookup", AMOUNT)).contains(true);
+    }
+
+    @Test
+    void refundSucceeded_onlyPendingRefund_returnsFalse() throws Exception {
+        paymentIntentStatic.when(() -> PaymentIntent.retrieve(eq("pi_lookup"), any(RequestOptions.class)))
+                .thenReturn(intent("pi_lookup", "succeeded"));
+        refundStatic.when(() -> Refund.list(any(RefundListParams.class), any(RequestOptions.class)))
+                .thenReturn(refunds(refund("re_2", "pending", 9800L)));
+
+        assertThat(provider.refundSucceeded("pi_lookup", AMOUNT)).contains(false);
+    }
+
+    @Test
+    void refundSucceeded_noRefundsOnIntent_returnsFalse() throws Exception {
+        paymentIntentStatic.when(() -> PaymentIntent.retrieve(eq("pi_lookup"), any(RequestOptions.class)))
+                .thenReturn(intent("pi_lookup", "succeeded"));
+        refundStatic.when(() -> Refund.list(any(RefundListParams.class), any(RequestOptions.class)))
+                .thenReturn(refunds());
+
+        assertThat(provider.refundSucceeded("pi_lookup", AMOUNT)).contains(false);
+    }
+
+    @Test
+    void refundSucceeded_withoutProviderIntentId_isUnresolvedAndCallsNoStripeApi() throws Exception {
+        assertThat(provider.refundSucceeded(null, AMOUNT)).isEmpty();
+        assertThat(provider.refundSucceeded(" ", AMOUNT)).isEmpty();
+        paymentIntentStatic.verify(() -> PaymentIntent.retrieve(any(String.class), any(RequestOptions.class)), never());
+        refundStatic.verify(() -> Refund.list(any(RefundListParams.class), any(RequestOptions.class)), never());
+    }
+
+    @Test
+    void refundSucceeded_stripeConnectionFailure_isUnresolved() throws Exception {
+        paymentIntentStatic.when(() -> PaymentIntent.retrieve(eq("pi_lookup"), any(RequestOptions.class)))
+                .thenThrow(new ApiConnectionException("connection reset"));
+
+        assertThat(provider.refundSucceeded("pi_lookup", AMOUNT)).isEmpty();
+    }
+
+    private static Refund refund(String id, String status, long amountMinor) {
+        Refund refund = new Refund();
+        refund.setId(id);
+        refund.setStatus(status);
+        refund.setAmount(amountMinor);
+        return refund;
+    }
+
+    private static RefundCollection refunds(Refund... items) {
+        RefundCollection page = new RefundCollection();
+        page.setData(List.of(items));
+        return page;
     }
 }

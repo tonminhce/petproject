@@ -12,13 +12,16 @@ import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.PaymentIntentSearchParams;
 import com.stripe.param.RefundCreateParams;
+import com.stripe.param.RefundListParams;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 @Component
@@ -146,6 +149,34 @@ public class StripeProvider implements PaymentProvider {
                     ? ProviderResult.rejected(eventId)
                     : ProviderResult.indeterminate(eventId);
         }
+    }
+
+    @Override
+    public Optional<Boolean> refundSucceeded(String providerIntentId, BigDecimal amount) {
+        if (providerIntentId == null || providerIntentId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            PaymentIntent intent = retrieveIntent(providerIntentId);
+            long expectedMinorUnits = toMinorUnits(amount, intent.getCurrency());
+            long succeededMinorUnits = listRefunds(providerIntentId).stream()
+                    .filter(refund -> "succeeded".equalsIgnoreCase(refund.getStatus()))
+                    .mapToLong(refund -> refund.getAmount() == null ? 0L : refund.getAmount())
+                    .sum();
+            return Optional.of(succeededMinorUnits >= expectedMinorUnits);
+        } catch (StripeException e) {
+            log.warn("Stripe refund lookup failed (intent={}, code={}) - the refund outcome stays unresolved",
+                    providerIntentId, e.getCode());
+            return Optional.empty();
+        }
+    }
+
+    private List<Refund> listRefunds(String intentId) throws StripeException {
+        RefundListParams params = RefundListParams.builder().setPaymentIntent(intentId).setLimit(100L).build();
+        RequestOptions options = RequestOptions.builder().setApiKey(properties.secretKey()).build();
+        return stripeClient == null
+                ? Refund.list(params, options).getData()
+                : stripeClient.refunds().list(params, options).getData();
     }
 
     private ProviderResult captureOutcome(PaymentIntent intent, long expectedMinorUnits, String currency) {

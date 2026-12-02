@@ -120,4 +120,44 @@ class OrderServiceImplCancelConfirmedTest {
         verify(stockReservationService, times(1)).release(reservationId);
         verify(stockReservationService, never()).releaseCommitted(any(UUID.class));
     }
+
+    private Order confirmedOrder(UUID orderId) {
+        return Order.builder()
+            .id(orderId)
+            .userId(UUID.randomUUID())
+            .status(OrderStatus.CONFIRMED)
+            .subtotal(BigDecimal.TEN)
+            .total(BigDecimal.TEN)
+            .confirmedAt(Instant.now())
+            .build();
+    }
+
+    @Test
+    void adminCancelConfirmedOrder_syncRefundDisabledByDefault_neverCallsPaymentRefund() {
+        UUID orderId = UUID.randomUUID();
+        Order order = confirmedOrder(orderId);
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of());
+        when(orderMapper.toResponse(any(Order.class), any())).thenReturn(null);
+
+        service.cancelOrder(orderId, UUID.randomUUID(), true);
+
+        verify(paymentClient, never()).refundByOrderId(any(UUID.class));
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+    }
+
+    @Test
+    void adminCancelConfirmedOrder_syncRefundEnabled_callsPaymentRefundOnce() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "syncRefundOnCancel", true);
+        UUID orderId = UUID.randomUUID();
+        Order order = confirmedOrder(orderId);
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of());
+        when(orderMapper.toResponse(any(Order.class), any())).thenReturn(null);
+
+        service.cancelOrder(orderId, UUID.randomUUID(), true);
+
+        verify(paymentClient, times(1)).refundByOrderId(orderId);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+    }
 }
