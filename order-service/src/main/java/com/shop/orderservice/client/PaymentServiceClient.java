@@ -1,6 +1,7 @@
 package com.shop.orderservice.client;
 
 import com.shop.common.core.viewmodel.ApiResponse;
+import com.shop.common.core.viewmodel.PageResponse;
 import com.shop.orderservice.config.ShopServicesProperties;
 import com.shop.orderservice.dto.internal.PaymentStatusSnapshot;
 import com.shop.orderservice.security.ServiceTokenProvider;
@@ -14,6 +15,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,8 +25,13 @@ import java.util.UUID;
 public class PaymentServiceClient {
 
     private static final String STATUS_CAPTURED = "CAPTURED";
+    private static final String STATUS_REFUNDED = "REFUNDED";
+    private static final String STATUS_PARTIALLY_REFUNDED = "PARTIALLY_REFUNDED";
 
     private static final ParameterizedTypeReference<ApiResponse<PaymentStatusSnapshot>> SNAPSHOT_TYPE =
+        new ParameterizedTypeReference<>() {};
+
+    private static final ParameterizedTypeReference<ApiResponse<PageResponse<PaymentStatusSnapshot>>> PAGE_TYPE =
         new ParameterizedTypeReference<>() {};
 
     private final ShopServicesProperties props;
@@ -56,6 +63,30 @@ public class PaymentServiceClient {
         } catch (RestClientException ex) {
             log.error("Payment status lookup failed for order {} — failing closed", orderId, ex);
             return Optional.empty();
+        }
+    }
+
+    public boolean isFullyRefundedByOrderId(UUID orderId) {
+        if (!isEnabled()) {
+            return false;
+        }
+        try {
+            ApiResponse<PageResponse<PaymentStatusSnapshot>> resp = restClient.get()
+                .uri("/api/v1/payments?orderId={orderId}&page=0&size=100", orderId)
+                .header("Authorization", "Bearer " + serviceTokenProvider.getToken())
+                .retrieve()
+                .body(PAGE_TYPE);
+            if (resp == null || resp.data() == null || resp.data().content() == null) {
+                return false;
+            }
+            List<PaymentStatusSnapshot> payments = resp.data().content();
+            boolean refunded = payments.stream().anyMatch(p -> STATUS_REFUNDED.equals(p.status()));
+            boolean stillRefundable = payments.stream().anyMatch(p ->
+                STATUS_CAPTURED.equals(p.status()) || STATUS_PARTIALLY_REFUNDED.equals(p.status()));
+            return refunded && !stillRefundable;
+        } catch (RestClientException ex) {
+            log.error("Payment refund state lookup failed for order {}", orderId, ex);
+            return false;
         }
     }
 

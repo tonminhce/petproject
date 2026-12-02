@@ -6,6 +6,7 @@ import com.shop.common.core.exception.BusinessException;
 import com.shop.common.core.exception.ErrorCode;
 import com.shop.orderservice.dto.response.OrderResponse;
 import com.shop.orderservice.entity.IdempotencyKey;
+import com.shop.orderservice.exception.OrderInProgressException;
 import com.shop.orderservice.repository.IdempotencyKeyRepository;
 import com.shop.orderservice.service.IdempotencyService;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
@@ -32,14 +34,17 @@ public class IdempotencyServiceImpl implements IdempotencyService {
     private final TransactionTemplate requiresNewTemplate;
 
     private final long ttlHours;
+    private final Duration inFlightTtl;
 
     public IdempotencyServiceImpl(IdempotencyKeyRepository repository,
                                   ObjectMapper objectMapper,
                                   PlatformTransactionManager transactionManager,
-                                  @Value("${order.idempotency.ttl-hours:24}") long ttlHours) {
+                                  @Value("${order.idempotency.ttl-hours:24}") long ttlHours,
+                                  @Value("${order.idempotency.in-flight-ttl:PT2M}") Duration inFlightTtl) {
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.ttlHours = ttlHours;
+        this.inFlightTtl = inFlightTtl;
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.requiresNewTemplate = template;
@@ -50,12 +55,19 @@ public class IdempotencyServiceImpl implements IdempotencyService {
         if (key == null) return Optional.empty();
 
         Optional<OrderResponse> result = requiresNewTemplate.execute(status -> {
-            int claimed = repository.insertIfAbsent(actor, key, requestHash, expiresAt());
+            int claimed = repository.insertIfAbsent(actor, key, requestHash, inFlightExpiry());
             if (claimed == 1) {
                 return Optional.<OrderResponse>empty();
             }
             IdempotencyKey winner = repository.findByActorAndKey(actor, key)
                 .orElseThrow(() -> BusinessException.of(ErrorCode.ORDER_DUPLICATE_REQUEST, key));
+            if (winner.getResponseStatus() == 0) {
+                if (repository.reclaimExpiredInFlight(actor, key, requestHash, inFlightExpiry()) == 1) {
+                    return Optional.<OrderResponse>empty();
+                }
+                winner = repository.findByActorAndKey(actor, key)
+                    .orElseThrow(() -> BusinessException.of(ErrorCode.ORDER_DUPLICATE_REQUEST, key));
+            }
             return resolve(winner, requestHash, key);
         });
         return result == null ? Optional.empty() : result;
@@ -65,14 +77,18 @@ public class IdempotencyServiceImpl implements IdempotencyService {
         return Instant.now().plus(ttlHours, ChronoUnit.HOURS);
     }
 
+    private Instant inFlightExpiry() {
+        return Instant.now().plus(inFlightTtl);
+    }
+
     private Optional<OrderResponse> resolve(IdempotencyKey existing, String requestHash, String key) {
-        if (existing.getResponseStatus() != 0) {
-            if (!existing.getRequestHash().equals(requestHash)) {
-                throw BusinessException.of(ErrorCode.ORDER_DUPLICATE_REQUEST, key);
-            }
-            return Optional.of(deserialize(existing.getResponseBody()));
+        if (!Objects.equals(existing.getRequestHash(), requestHash)) {
+            throw BusinessException.of(ErrorCode.ORDER_DUPLICATE_REQUEST, key);
         }
-        throw BusinessException.of(ErrorCode.ORDER_DUPLICATE_REQUEST, key);
+        if (existing.getResponseStatus() == 0) {
+            throw new OrderInProgressException(key, Math.max(1L, inFlightTtl.toSeconds()));
+        }
+        return Optional.of(deserialize(existing.getResponseBody()));
     }
 
     @Override
@@ -83,6 +99,7 @@ public class IdempotencyServiceImpl implements IdempotencyService {
             .orElseThrow(() -> new IllegalStateException("Idempotency row not found for complete: " + key));
         ik.setResponseStatus(status);
         ik.setResponseBody(serialize(response));
+        ik.setExpiresAt(expiresAt());
         repository.save(ik);
     }
 

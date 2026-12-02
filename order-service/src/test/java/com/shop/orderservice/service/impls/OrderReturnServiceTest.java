@@ -31,6 +31,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -131,7 +133,7 @@ class OrderReturnServiceTest {
                 .refundAmount(BigDecimal.valueOf(100))
                 .status(ReturnStatus.REQUESTED)
                 .build();
-        when(orderReturnRepository.findById(returnId)).thenReturn(Optional.of(existing));
+        when(orderReturnRepository.findByIdForUpdate(returnId)).thenReturn(Optional.of(existing));
         when(orderReturnRepository.save(any(OrderReturn.class))).thenAnswer(inv -> inv.getArgument(0));
         when(paymentServiceClient.refundByOrderId(orderId)).thenReturn(true);
 
@@ -238,5 +240,52 @@ class OrderReturnServiceTest {
         OrderReturnResponse response = service.requestReturn(userId, orderId, request);
         assertThat(response.id()).isEqualTo(returnId);
         assertThat(response.refundAmount()).isEqualTo(BigDecimal.valueOf(80));
+    }
+
+    @Test
+    void reviewReturn_locksTheReturnRowBeforeDeciding() {
+        Order order = Order.builder().id(orderId).userId(userId).build();
+        OrderReturn existing = OrderReturn.builder()
+                .id(returnId)
+                .order(order)
+                .userId(userId)
+                .refundAmount(BigDecimal.valueOf(100))
+                .status(ReturnStatus.REQUESTED)
+                .build();
+        when(orderReturnRepository.findByIdForUpdate(returnId)).thenReturn(Optional.of(existing));
+        when(orderReturnRepository.save(any(OrderReturn.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentServiceClient.refundByOrderId(orderId)).thenReturn(true);
+
+        service.reviewReturn(returnId, "admin_user",
+                new OrderReturnReviewRequest(ReturnStatus.APPROVED, "Approved by manager"));
+
+        verify(orderReturnRepository).findByIdForUpdate(returnId);
+        verify(orderReturnRepository, never()).findById(any());
+    }
+
+    @Test
+    void reviewReturn_retryAfterPostRefundSaveFailureConvergesWithoutSecondRefund() {
+        Order order = Order.builder().id(orderId).userId(userId).build();
+        OrderReturn first = OrderReturn.builder()
+                .id(returnId).order(order).userId(userId)
+                .refundAmount(BigDecimal.valueOf(100)).status(ReturnStatus.REQUESTED).build();
+        OrderReturn retried = OrderReturn.builder()
+                .id(returnId).order(order).userId(userId)
+                .refundAmount(BigDecimal.valueOf(100)).status(ReturnStatus.REQUESTED).build();
+        OrderReturnReviewRequest review = new OrderReturnReviewRequest(ReturnStatus.APPROVED, "ok");
+        when(orderReturnRepository.findByIdForUpdate(returnId))
+                .thenReturn(Optional.of(first), Optional.of(retried));
+        when(orderReturnRepository.save(any(OrderReturn.class)))
+                .thenThrow(new IllegalStateException("commit failed after refund"))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(paymentServiceClient.isFullyRefundedByOrderId(orderId)).thenReturn(false, true);
+        when(paymentServiceClient.refundByOrderId(orderId)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.reviewReturn(returnId, "admin_user", review))
+                .isInstanceOf(IllegalStateException.class);
+        OrderReturnResponse response = service.reviewReturn(returnId, "admin_user", review);
+
+        assertThat(response.status()).isEqualTo(ReturnStatus.REFUNDED);
+        verify(paymentServiceClient, times(1)).refundByOrderId(orderId);
     }
 }

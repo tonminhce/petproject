@@ -139,7 +139,7 @@ public class OrderReturnServiceImpl implements OrderReturnService {
     @Override
     @Transactional
     public OrderReturnResponse reviewReturn(UUID returnId, String adminUsername, OrderReturnReviewRequest request) {
-        OrderReturn orderReturn = orderReturnRepository.findById(returnId)
+        OrderReturn orderReturn = orderReturnRepository.findByIdForUpdate(returnId)
                 .orElseThrow(() -> BusinessException.notFound("order.return.not.found", returnId));
 
         if (orderReturn.getStatus() != ReturnStatus.REQUESTED) {
@@ -152,7 +152,9 @@ public class OrderReturnServiceImpl implements OrderReturnService {
         orderReturn.setReviewedAt(Instant.now());
 
         if (request.status() == ReturnStatus.APPROVED || request.status() == ReturnStatus.REFUNDED) {
-            boolean refunded = paymentServiceClient.refundByOrderId(orderReturn.getOrder().getId());
+            UUID orderId = orderReturn.getOrder().getId();
+            boolean refunded = paymentServiceClient.isFullyRefundedByOrderId(orderId)
+                    || paymentServiceClient.refundByOrderId(orderId);
             if (!refunded) {
                 throw BusinessException.badRequest("order.return.refund.gateway.failed");
             }

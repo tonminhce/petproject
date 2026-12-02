@@ -2,6 +2,8 @@ package com.shop.orderservice.controller;
 
 import com.shop.common.spring.web.exception.ApiExceptionHandler;
 import com.shop.orderservice.dto.response.OrderItemResponse;
+import com.shop.orderservice.exception.OrderInProgressAdvice;
+import com.shop.orderservice.exception.OrderInProgressException;
 import com.shop.orderservice.dto.response.OrderResponse;
 import com.shop.orderservice.constant.OrderStatus;
 import com.shop.common.security.service.ServiceCallerGuard;
@@ -34,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(OrderController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({ApiExceptionHandler.class, ServiceCallerGuard.class})
+@Import({ApiExceptionHandler.class, ServiceCallerGuard.class, OrderInProgressAdvice.class})
 class OrderControllerTest {
 
     @Autowired private MockMvc mockMvc;
@@ -74,6 +76,21 @@ class OrderControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.success").value(true))
             .andExpect(jsonPath("$.message").value("Order created successfully"));
+    }
+
+    @Test
+    void createOrder_inFlightDuplicateReturns409WithRetryAfter() throws Exception {
+        when(orderService.createOrder(any(UUID.class), any(), eq("abc-123")))
+            .thenThrow(new OrderInProgressException("abc-123", 120));
+
+        mockMvc.perform(post("/api/v1/orders")
+                .header("Idempotency-Key", "abc-123")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"couponCode\":\"SUMMER20\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(header().string("Retry-After", "120"))
+            .andExpect(jsonPath("$.success").value(false))
+            .andExpect(jsonPath("$.code").value("ORD-4013"));
     }
 
     @Test

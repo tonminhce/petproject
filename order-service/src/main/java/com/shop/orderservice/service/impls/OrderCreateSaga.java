@@ -206,18 +206,39 @@ public class OrderCreateSaga {
             throw BusinessException.of(ErrorCode.ORDER_RESERVATION_FAILED, ex.getMessage());
         }
 
-        executeInTxWithoutResult(() -> {
-            orderRepository.save(order);
-            orderItemRepository.saveAll(orderItems);
-            cartItemRepository.deleteAll(items);
-            cart.markDeleted(userId.toString());
-            cartRepository.save(cart);
-            orderEventPublisher.publishCreated(order, orderItems);
-        });
-
         OrderResponse response = orderMapper.toResponse(order, orderItems);
-        idempotencyService.complete(idempotencyKey, userId.toString(), response, 201);
+        try {
+            executeInTxWithoutResult(() -> {
+                orderRepository.save(order);
+                orderItemRepository.saveAll(orderItems);
+                cartItemRepository.deleteAll(items);
+                cart.markDeleted(userId.toString());
+                cartRepository.save(cart);
+                orderEventPublisher.publishCreated(order, orderItems);
+                idempotencyService.complete(idempotencyKey, userId.toString(), response, 201);
+            });
+        } catch (RuntimeException ex) {
+            compensatePersistFailure(order, orderItems);
+            throw ex;
+        }
         return response;
+    }
+
+    private void compensatePersistFailure(Order order, List<OrderItem> orderItems) {
+        releaseAllReservations(order.getId(), orderItems);
+        if (order.getPromotionReservationId() != null) {
+            try {
+                promotionClient.release(order.getPromotionReservationId());
+            } catch (Exception pex) {
+                log.error("Failed to release promotion reservation {} after final persist failure — TTL sweep covers",
+                    order.getPromotionReservationId(), pex);
+            }
+        }
+        try {
+            executeInTxWithoutResult(() -> orderRepository.delete(order));
+        } catch (RuntimeException dex) {
+            log.error("Failed to delete order {} after final persist failure", order.getId(), dex);
+        }
     }
 
     private void releaseAllReservations(UUID orderId, List<OrderItem> reserved) {

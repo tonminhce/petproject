@@ -5,6 +5,7 @@ import com.shop.common.core.exception.BusinessException;
 import com.shop.orderservice.dto.response.OrderResponse;
 import com.shop.orderservice.entity.IdempotencyKey;
 import com.shop.orderservice.constant.OrderStatus;
+import com.shop.orderservice.exception.OrderInProgressException;
 import com.shop.orderservice.repository.IdempotencyKeyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,7 +48,8 @@ class IdempotencyServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new IdempotencyServiceImpl(repository, objectMapper, transactionManager, 24L);
+        service = new IdempotencyServiceImpl(repository, objectMapper, transactionManager, 24L,
+            Duration.ofMinutes(2));
         lenient().when(transactionManager.getTransaction(any()))
             .thenReturn(new SimpleTransactionStatus());
     }
@@ -113,9 +117,56 @@ class IdempotencyServiceImplTest {
 
         assertThatThrownBy(() -> service.begin(key, actor, requestHash))
             .isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4013"));
+    }
+
+
+    @Test
+    void begin_inFlightDifferentPayloadThrows4010() {
+        IdempotencyKey inFlight = inFlightRow("other-hash");
+        when(repository.insertIfAbsent(eq(actor), eq(key), eq(requestHash), any())).thenReturn(0);
+        when(repository.findByActorAndKey(actor, key)).thenReturn(Optional.of(inFlight));
+
+        assertThatThrownBy(() -> service.begin(key, actor, requestHash))
+            .isInstanceOfSatisfying(BusinessException.class,
                 ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4010"));
     }
 
+    @Test
+    void begin_inFlightSamePayloadCarriesRetryAfterFromInFlightTtl() {
+        IdempotencyKey inFlight = inFlightRow(requestHash);
+        when(repository.insertIfAbsent(eq(actor), eq(key), eq(requestHash), any())).thenReturn(0);
+        when(repository.findByActorAndKey(actor, key)).thenReturn(Optional.of(inFlight));
+
+        assertThatThrownBy(() -> service.begin(key, actor, requestHash))
+            .isInstanceOfSatisfying(OrderInProgressException.class, ex -> {
+                assertThat(ex.getErrorCode()).isEqualTo("ORD-4013");
+                assertThat(ex.getRetryAfterSeconds()).isEqualTo(120L);
+            });
+    }
+
+    @Test
+    void begin_expiredInFlightClaimIsReclaimed() {
+        IdempotencyKey stale = inFlightRow("stale-hash");
+        when(repository.insertIfAbsent(eq(actor), eq(key), eq(requestHash), any())).thenReturn(0);
+        when(repository.findByActorAndKey(actor, key)).thenReturn(Optional.of(stale));
+        when(repository.reclaimExpiredInFlight(eq(actor), eq(key), eq(requestHash), any())).thenReturn(1);
+
+        assertThat(service.begin(key, actor, requestHash)).isEmpty();
+        verify(repository).reclaimExpiredInFlight(eq(actor), eq(key), eq(requestHash), any());
+    }
+
+    @Test
+    void begin_expiredInFlightClaimLostToLiveWinnerThrows4013() {
+        IdempotencyKey live = inFlightRow(requestHash);
+        when(repository.insertIfAbsent(eq(actor), eq(key), eq(requestHash), any())).thenReturn(0);
+        when(repository.findByActorAndKey(actor, key)).thenReturn(Optional.of(live));
+        when(repository.reclaimExpiredInFlight(eq(actor), eq(key), eq(requestHash), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.begin(key, actor, requestHash))
+            .isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4013"));
+    }
 
     @Test
     void begin_lostRace_replaysCompletedWinner() throws Exception {
@@ -138,7 +189,7 @@ class IdempotencyServiceImplTest {
 
         assertThatThrownBy(() -> service.begin(key, actor, requestHash))
             .isInstanceOfSatisfying(BusinessException.class,
-                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4010"));
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("ORD-4013"));
     }
 
     @Test
@@ -166,6 +217,20 @@ class IdempotencyServiceImplTest {
         IdempotencyKey saved = captor.getValue();
         assertThat(saved.getResponseStatus()).isEqualTo(201);
         assertThat(saved.getResponseBody()).isEqualTo("{\"json\":\"serialized\"}");
+    }
+
+    @Test
+    void complete_extendsExpiryToTheCompletedTtl() throws Exception {
+        IdempotencyKey existing = inFlightRow(requestHash);
+        when(repository.findByActorAndKey(actor, key)).thenReturn(Optional.of(existing));
+        when(objectMapper.writeValueAsString(response)).thenReturn("{}");
+        when(repository.save(any(IdempotencyKey.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.complete(key, actor, response, 201);
+
+        ArgumentCaptor<IdempotencyKey> captor = ArgumentCaptor.forClass(IdempotencyKey.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().getExpiresAt()).isAfter(Instant.now().plus(23, ChronoUnit.HOURS));
     }
 
     @Test

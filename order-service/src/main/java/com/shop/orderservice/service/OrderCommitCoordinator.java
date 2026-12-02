@@ -10,18 +10,17 @@ import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 @Component
 @RequiredArgsConstructor
@@ -34,14 +33,10 @@ public class OrderCommitCoordinator {
     private final OrderConfirmMetrics confirmMetrics;
     private final CompensationFailureService compensationFailureService;
 
-    private static final ExecutorService COMMIT_EXECUTOR =
-        Executors.newFixedThreadPool(
-            Math.max(2, Runtime.getRuntime().availableProcessors() * 2),
-            r -> {
-                Thread t = new Thread(r, "commit-coordinator-fanout");
-                t.setDaemon(true);
-                return t;
-            });
+    private static final ExecutorService COMMIT_EXECUTOR = BoundedFanout.create("commit-coordinator-fanout");
+
+    @Value("${order.fanout.deadline:PT10S}")
+    private Duration fanoutDeadline = Duration.ofSeconds(10);
 
     public CommitOutcome commitForConfirm(Order order, List<OrderItem> items) {
         List<CompensationTarget> committed = new ArrayList<>();
@@ -63,7 +58,8 @@ public class OrderCommitCoordinator {
 
                 ConcurrentLinkedQueue<RuntimeException> failures = new ConcurrentLinkedQueue<>();
                 Map<String, String> mdcContext = MDC.getCopyOfContextMap();
-                List<CompletableFuture<Void>> commitFutures = new ArrayList<>(sorted.size());
+                BoundedFanout.Batch batch = BoundedFanout.batch(COMMIT_EXECUTOR,
+                    "commit-coordinator-fanout", fanoutDeadline);
                 for (OrderItem item : sorted) {
                     if (item.getReservationId() == null) {
                         log.info("Order {} item {}: no reservationId (legacy) — skipping commit",
@@ -71,44 +67,31 @@ public class OrderCommitCoordinator {
                         continue;
                     }
                     UUID reservationId = item.getReservationId();
-                    CompletableFuture<Void> future = CompletableFuture
-                        .runAsync(() -> {
-                            Map<String, String> prev = MDC.getCopyOfContextMap();
-                            if (mdcContext != null) {
-                                MDC.setContextMap(mdcContext);
-                            }
-                            try {
-                                inventoryClient.commit(reservationId);
-                            } finally {
-                                if (prev != null) {
-                                MDC.setContextMap(prev);
-                                } else {
-                                    MDC.clear();
-                                }
-                            }
-                        }, COMMIT_EXECUTOR)
-                        .handle((v, ex) -> {
-                            if (ex != null) {
-                                Throwable cause = ex;
-                                if (cause instanceof CompletionException && cause.getCause() != null) {
-                                    cause = cause.getCause();
-                                }
-                                if (cause instanceof RuntimeException re) {
-                                    failures.add(re);
-                                } else {
-                                    failures.add(new IllegalStateException("Inventory commit failed", cause));
-                                }
-                                return null;
-                            }
+                    batch.run(() -> {
+                        Map<String, String> prev = MDC.getCopyOfContextMap();
+                        if (mdcContext != null) {
+                            MDC.setContextMap(mdcContext);
+                        }
+                        try {
+                            inventoryClient.commit(reservationId);
                             synchronized (committed) {
                                 committed.add(new CompensationTarget(
                                     CompensationTarget.Type.INVENTORY, reservationId));
                             }
-                            return null;
-                        });
-                    commitFutures.add(future);
+                        } catch (RuntimeException re) {
+                            failures.add(re);
+                        } catch (Error err) {
+                            failures.add(new IllegalStateException("Inventory commit failed", err));
+                        } finally {
+                            if (prev != null) {
+                                MDC.setContextMap(prev);
+                            } else {
+                                MDC.clear();
+                            }
+                        }
+                    });
                 }
-                CompletableFuture.allOf(commitFutures.toArray(new CompletableFuture[0])).join();
+                batch.await();
                 RuntimeException firstFailure = failures.poll();
                 if (firstFailure != null) {
                     throw firstFailure;
