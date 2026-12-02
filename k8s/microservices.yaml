@@ -111,6 +111,10 @@ spec:
               value: prod
             - name: SHOP_PAYMENT_PRODUCTION_MODE
               value: "true"
+            - name: SHOP_PAYMENT_STRIPE_SANDBOX
+              value: "false"
+            - name: SHOP_PAYMENT_STRIPE_AUTO_CONFIRM_SANDBOX
+              value: "false"
             - name: SPRING_DATASOURCE_URL
               value: "jdbc:postgresql://postgres.shop-system.svc.cluster.local:5432/paymentservice"
           resources:

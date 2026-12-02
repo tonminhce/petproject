@@ -20,6 +20,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -130,6 +131,7 @@ public class VNPayProvider implements PaymentProvider {
         if (!properties.userName().isBlank()) {
             params.put("vnp_UserName", properties.userName());
         }
+        params.put("vnp_RequestId", refundRequestId(idempotencyKey, paymentId));
         params.put("vnp_SecureHash", sign(params));
 
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
@@ -157,11 +159,35 @@ public class VNPayProvider implements PaymentProvider {
             log.error("VNPay refund response could not be parsed for payment {}", paymentId);
             return ProviderResult.indeterminate("VNPAY_MALFORMED_RESPONSE");
         }
+        if (!refundResponseSignatureValid(response)) {
+            return ProviderResult.indeterminate("VNPAY_REFUND_SIGNATURE_INVALID");
+        }
         String responseCode = response.path("vnp_ResponseCode").asText("");
         if (!SUCCESS_RESPONSE_CODE.equals(responseCode)) {
             return ProviderResult.rejected("VNPAY_RESPONSE_CODE_" + responseCode);
         }
         return ProviderResult.confirmed(txnRef);
+    }
+
+    private String refundRequestId(String idempotencyKey, UUID paymentId) {
+        String source = idempotencyKey == null || idempotencyKey.isBlank() ? paymentId.toString() : idempotencyKey;
+        return UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
+    }
+
+    private boolean refundResponseSignatureValid(JsonNode response) {
+        String secureHash = response.path("vnp_SecureHash").asText(null);
+        if (secureHash == null || secureHash.isBlank()) {
+            return false;
+        }
+        Map<String, String> fields = new TreeMap<>();
+        response.fields().forEachRemaining(entry -> {
+            JsonNode value = entry.getValue();
+            if (value.isValueNode() && !value.isNull()) {
+                fields.put(entry.getKey(), value.asText());
+            }
+        });
+        return MessageDigest.isEqual(sign(fields).getBytes(StandardCharsets.UTF_8),
+                secureHash.getBytes(StandardCharsets.UTF_8));
     }
 
     private String transactionDate() {

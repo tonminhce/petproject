@@ -72,7 +72,7 @@ class StripeHealthIndicatorTest {
     }
 
     @Test
-    void syntheticApiKeyInSandbox_reportsUpWithSandboxAuth() throws Exception {
+    void authenticationFailureInSandbox_reportsDown() throws Exception {
         StripeHealthIndicator sandboxIndicator = new StripeHealthIndicator(PaymentStripeProperties.of(
                 "sk_test_123", "whsec_123", "2024-06-20", "", true));
         balanceStatic.when(() -> Balance.retrieve(any(RequestOptions.class)))
@@ -80,8 +80,20 @@ class StripeHealthIndicatorTest {
 
         Health health = sandboxIndicator.health();
 
-        assertThat(health.getStatus()).isEqualTo(Status.UP);
-        assertThat(health.getDetails()).containsEntry("sandbox", true);
+        assertThat(health.getStatus()).isEqualTo(Status.DOWN);
+        assertThat(health.getDetails()).doesNotContainKey("sandbox");
+    }
+
+    @Test
+    void authenticationFailureWithLiveKeyAndSandboxFlag_reportsDown() throws Exception {
+        StripeHealthIndicator liveIndicator = new StripeHealthIndicator(new PaymentStripeProperties(
+                "sk_live_123", "whsec_123", "2024-06-20", "", false, true, true, "pm_card_visa"));
+        balanceStatic.when(() -> Balance.retrieve(any(RequestOptions.class)))
+                .thenThrow(new com.stripe.exception.AuthenticationException("Invalid API Key", "req_123", "code", 401));
+
+        Health health = liveIndicator.health();
+
+        assertThat(health.getStatus()).isEqualTo(Status.DOWN);
     }
 
     @Test

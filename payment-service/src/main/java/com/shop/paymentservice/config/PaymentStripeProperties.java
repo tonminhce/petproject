@@ -2,6 +2,8 @@ package com.shop.paymentservice.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.util.Locale;
+
 @ConfigurationProperties(prefix = "shop.payment.stripe")
 public record PaymentStripeProperties(
         String secretKey,
@@ -51,7 +53,12 @@ public record PaymentStripeProperties(
     }
 
     public boolean isSandbox() {
-        return sandbox || (!secretKey.isBlank() && secretKey.startsWith("sk_test_"));
+        return !isLiveKey() && (sandbox || secretKey.startsWith("sk_test_"));
+    }
+
+    public boolean isLiveKey() {
+        String normalized = secretKey.toLowerCase(Locale.ROOT);
+        return normalized.startsWith("sk_live_") || normalized.startsWith("rk_live_");
     }
 
     public boolean isVersionDriftedFromSdk() {

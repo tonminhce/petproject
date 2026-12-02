@@ -1,11 +1,13 @@
 package com.shop.paymentservice.provider;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.paymentservice.config.PaymentVNPayProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -16,10 +18,14 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -127,7 +133,7 @@ class VNPayProviderTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED))
                 .andExpect(content().string(containsString("vnp_Command=refund")))
                 .andExpect(content().string(containsString("vnp_TxnRef=" + txnRef)))
-                .andRespond(withSuccess("{\"vnp_ResponseCode\":\"00\",\"vnp_ResponseMessage\":\"Success\"}",
+                .andRespond(withSuccess(signedRefundResponse("00", txnRef),
                         MediaType.APPLICATION_JSON));
 
         PaymentProvider.ProviderResult result = provider.refund(paymentId, BigDecimal.valueOf(50000), "key-1", txnRef);
@@ -140,7 +146,7 @@ class VNPayProviderTest {
     @Test
     void refund_rejectsWhenTheProviderRefusesTheRefund() {
         server.expect(requestTo(TRANSACTION_URL))
-                .andRespond(withSuccess("{\"vnp_ResponseCode\":\"04\",\"vnp_ResponseMessage\":\"Invalid date\"}",
+                .andRespond(withSuccess(signedRefundResponse("04", "txnref"),
                         MediaType.APPLICATION_JSON));
 
         PaymentProvider.ProviderResult result = provider.refund(UUID.randomUUID(), BigDecimal.valueOf(50000), "key-1",
@@ -160,6 +166,69 @@ class VNPayProviderTest {
 
         assertThat(result.outcome()).isEqualTo(PaymentProvider.Outcome.INDETERMINATE);
         assertThat(result.providerEventId()).isEqualTo("VNPAY_REFUND_UNAVAILABLE");
+        server.verify();
+    }
+
+    @Test
+    void refund_isIndeterminateWhenTheResponseCarriesNoSecureHash() {
+        server.expect(requestTo(TRANSACTION_URL))
+                .andRespond(withSuccess("{\"vnp_ResponseCode\":\"00\",\"vnp_ResponseMessage\":\"Success\"}",
+                        MediaType.APPLICATION_JSON));
+
+        PaymentProvider.ProviderResult result = provider.refund(UUID.randomUUID(), BigDecimal.valueOf(50000), "key-1",
+                "txnref");
+
+        assertThat(result.outcome()).isEqualTo(PaymentProvider.Outcome.INDETERMINATE);
+        assertThat(result.providerEventId()).isEqualTo("VNPAY_REFUND_SIGNATURE_INVALID");
+        server.verify();
+    }
+
+    @Test
+    void refund_isIndeterminateWhenTheResponseSecureHashDoesNotVerify() {
+        server.expect(requestTo(TRANSACTION_URL))
+                .andRespond(withSuccess("{\"vnp_ResponseCode\":\"00\",\"vnp_ResponseMessage\":\"Success\","
+                        + "\"vnp_SecureHash\":\"00ff\"}", MediaType.APPLICATION_JSON));
+
+        PaymentProvider.ProviderResult result = provider.refund(UUID.randomUUID(), BigDecimal.valueOf(50000), "key-1",
+                "txnref");
+
+        assertThat(result.outcome()).isEqualTo(PaymentProvider.Outcome.INDETERMINATE);
+        assertThat(result.providerEventId()).isEqualTo("VNPAY_REFUND_SIGNATURE_INVALID");
+        server.verify();
+    }
+
+    @Test
+    void refund_isIndeterminateWhenAForgedRefusalCarriesNoValidSecureHash() {
+        server.expect(requestTo(TRANSACTION_URL))
+                .andRespond(withSuccess("{\"vnp_ResponseCode\":\"04\",\"vnp_ResponseMessage\":\"Invalid date\"}",
+                        MediaType.APPLICATION_JSON));
+
+        PaymentProvider.ProviderResult result = provider.refund(UUID.randomUUID(), BigDecimal.valueOf(50000), "key-1",
+                "txnref");
+
+        assertThat(result.outcome()).isEqualTo(PaymentProvider.Outcome.INDETERMINATE);
+        assertThat(result.providerEventId()).isEqualTo("VNPAY_REFUND_SIGNATURE_INVALID");
+        server.verify();
+    }
+
+    @Test
+    void refund_sendsADeterministicRequestIdDerivedFromTheIdempotencyKey() {
+        List<String> bodies = new ArrayList<>();
+        for (int call = 0; call < 3; call++) {
+            server.expect(requestTo(TRANSACTION_URL))
+                    .andExpect(request -> bodies.add(((MockClientHttpRequest) request).getBodyAsString()))
+                    .andRespond(withSuccess(signedRefundResponse("00", "txnref"), MediaType.APPLICATION_JSON));
+        }
+        UUID paymentId = UUID.randomUUID();
+
+        provider.refund(paymentId, BigDecimal.valueOf(50000), "refund-key-1", "txnref");
+        provider.refund(paymentId, BigDecimal.valueOf(50000), "refund-key-1", "txnref");
+        provider.refund(paymentId, BigDecimal.valueOf(50000), "refund-key-2", "txnref");
+
+        String first = requestId(bodies.get(0));
+        assertThat(first).matches("[0-9a-f]{32}");
+        assertThat(requestId(bodies.get(1))).isEqualTo(first);
+        assertThat(requestId(bodies.get(2))).isNotEqualTo(first);
         server.verify();
     }
 
@@ -196,6 +265,28 @@ class VNPayProviderTest {
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    private String signedRefundResponse(String responseCode, String txnRef) {
+        Map<String, String> fields = new TreeMap<>();
+        fields.put("vnp_Command", "refund");
+        fields.put("vnp_ResponseCode", responseCode);
+        fields.put("vnp_ResponseMessage", "Success");
+        fields.put("vnp_TmnCode", TMN_CODE);
+        fields.put("vnp_TxnRef", txnRef);
+        fields.put("vnp_Amount", "5000000");
+        fields.put("vnp_SecureHash", expectedSignature(fields));
+        try {
+            return new ObjectMapper().writeValueAsString(fields);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private String requestId(String formBody) {
+        Matcher matcher = Pattern.compile("vnp_RequestId=([^&]+)").matcher(formBody);
+        assertThat(matcher.find()).isTrue();
+        return matcher.group(1);
     }
 
     private Map<String, String> queryParams(String url) {

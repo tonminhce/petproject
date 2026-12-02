@@ -53,13 +53,9 @@ public class StripeHealthIndicator implements HealthIndicator {
             }
             return builder.build();
         } catch (com.stripe.exception.AuthenticationException e) {
-            if (properties.isSandbox()) {
-                return Health.up()
-                        .withDetail("sandbox", true)
-                        .withDetail("auth", "synthetic_sandbox_key")
-                        .build();
-            }
-            return Health.down(e).build();
+            return Health.down(e)
+                    .withDetail("auth", "rejected")
+                    .build();
         } catch (StripeException e) {
             return Health.down(e).build();
         } catch (RuntimeException e) {
