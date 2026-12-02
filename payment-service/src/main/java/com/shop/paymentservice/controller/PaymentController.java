@@ -10,9 +10,16 @@ import com.shop.common.logging.audit.Audited;
 import com.shop.common.security.service.ServiceCallerGuard;
 import com.shop.paymentservice.dto.CreatePaymentRequest;
 import com.shop.paymentservice.dto.PaymentResponse;
+import com.shop.paymentservice.service.PaymentOrderBinder;
 import com.shop.paymentservice.service.PaymentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -34,14 +41,26 @@ public class PaymentController {
 
     private final PaymentService paymentService;
     private final ServiceCallerGuard serviceCallerGuard;
+    private final PaymentOrderBinder paymentOrderBinder;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SERVICE','ADMIN')")
+    @PreAuthorize("hasAnyRole('SERVICE','ADMIN','USER')")
     @Audited(action = "payment.create", resourceType = "payment")
-    public ApiResponse<PaymentResponse> create(@Valid @RequestBody CreatePaymentRequest request) {
+    public ResponseEntity<ApiResponse<PaymentResponse>> create(@Valid @RequestBody CreatePaymentRequest request,
+                                                               Authentication authentication,
+                                                               @AuthenticationPrincipal Jwt jwt) {
+        if (isServiceOrAdmin(authentication)) {
+            serviceCallerGuard.requireCaller("order-service");
+            return ResponseEntity.ok(ApiResponse.ok(paymentService.create(paymentOrderBinder.bindForService(request))));
+        }
+        PaymentResponse created = paymentService.create(paymentOrderBinder.bindForCustomer(request, jwt.getSubject()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(created));
+    }
 
-        serviceCallerGuard.requireCaller("order-service");
-        return ApiResponse.ok(paymentService.create(request));
+    private static boolean isServiceOrAdmin(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(role -> "ROLE_SERVICE".equals(role) || "ROLE_ADMIN".equals(role));
     }
 
     @PostMapping("/{id}/capture")

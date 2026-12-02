@@ -43,6 +43,7 @@ class KeycloakRealmImportIT {
 
     private static final Map<String, String> SUBSTITUTED_SECRETS = Map.of(
         "ORDER_SERVICE_CLIENT_SECRET", "it-order-secret",
+        "PAYMENT_SERVICE_CLIENT_SECRET", "it-payment-secret",
         "RATING_SERVICE_CLIENT_SECRET", "it-rating-secret",
         "SEARCH_SERVICE_CLIENT_SECRET", "it-search-secret",
         "PRODUCT_SERVICE_CLIENT_SECRET", "it-product-secret",
@@ -66,6 +67,7 @@ class KeycloakRealmImportIT {
         .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", ADMIN_USER)
         .withEnv("KC_BOOTSTRAP_ADMIN_PASSWORD", ADMIN_PASSWORD)
         .withEnv("ORDER_SERVICE_CLIENT_SECRET", SUBSTITUTED_SECRETS.get("ORDER_SERVICE_CLIENT_SECRET"))
+        .withEnv("PAYMENT_SERVICE_CLIENT_SECRET", SUBSTITUTED_SECRETS.get("PAYMENT_SERVICE_CLIENT_SECRET"))
         .withEnv("RATING_SERVICE_CLIENT_SECRET", SUBSTITUTED_SECRETS.get("RATING_SERVICE_CLIENT_SECRET"))
         .withEnv("SEARCH_SERVICE_CLIENT_SECRET", SUBSTITUTED_SECRETS.get("SEARCH_SERVICE_CLIENT_SECRET"))
         .withEnv("PRODUCT_SERVICE_CLIENT_SECRET", SUBSTITUTED_SECRETS.get("PRODUCT_SERVICE_CLIENT_SECRET"))
@@ -336,7 +338,7 @@ class KeycloakRealmImportIT {
                 ids.add(c.path("clientId").asText());
             }
         });
-        assertThat(ids).as("realm JSON declares the 5 service clients and the admin client").hasSize(6);
+        assertThat(ids).as("realm JSON declares the 6 service clients and the admin client").hasSize(7);
         return ids;
     }
 

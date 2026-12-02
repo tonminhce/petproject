@@ -117,6 +117,8 @@ spec:
               value: "false"
             - name: SPRING_DATASOURCE_URL
               value: "jdbc:postgresql://postgres.shop-system.svc.cluster.local:5432/paymentservice"
+            - name: ORDER_SERVICE_URL
+              value: "http://order-service.shop-system.svc.cluster.local:8084"
           resources:
             requests:
               cpu: 500m

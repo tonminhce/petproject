@@ -4,10 +4,13 @@ import com.shop.common.core.exception.BusinessException;
 import com.shop.common.core.exception.ErrorCode;
 import com.shop.common.security.config.SecurityAutoConfiguration;
 import com.shop.common.spring.web.exception.ApiExceptionHandler;
+import com.shop.paymentservice.client.OrderLookupClient;
 import com.shop.paymentservice.constant.PaymentStatus;
 import com.shop.paymentservice.dto.CreatePaymentRequest;
+import com.shop.paymentservice.dto.OrderPaymentSummary;
 import com.shop.paymentservice.dto.PaymentResponse;
 import com.shop.paymentservice.entity.Payment;
+import com.shop.paymentservice.service.PaymentOrderBinder;
 import com.shop.paymentservice.service.PaymentService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -44,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(value = PaymentController.class,
     properties = {"shop.security.issuer-uri=http://localhost:9999/realms/test"})
 @AutoConfigureMockMvc
-@Import({ApiExceptionHandler.class, SecurityAutoConfiguration.class, ServiceCallerGuard.class})
+@Import({ApiExceptionHandler.class, SecurityAutoConfiguration.class, ServiceCallerGuard.class, PaymentOrderBinder.class})
 class PaymentControllerTest {
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -55,6 +59,7 @@ class PaymentControllerTest {
     @Autowired MockMvc mockMvc;
     @MockitoBean PaymentService paymentService;
     @MockitoBean JwtDecoder jwtDecoder;
+    @MockitoBean OrderLookupClient orderLookupClient;
 
     private final UUID paymentId = UUID.fromString("00000000-0000-0000-0000-000000009001");
     private final UUID orderId = UUID.fromString("00000000-0000-0000-0000-000000009003");
@@ -117,14 +122,16 @@ class PaymentControllerTest {
 
 
     @Test
-    void create_userRole_returns403() throws Exception {
+    void create_userRole_orderNotFound_returns404() throws Exception {
+        when(orderLookupClient.find(orderId)).thenReturn(Optional.empty());
+
         mockMvc.perform(post("/api/v1/payments")
                 .with(SecurityMockMvcRequestPostProcessors.jwt()
-                    .jwt(j -> j.subject("alice"))
+                    .jwt(j -> j.subject("00000000-0000-0000-0000-00000000a001"))
                     .authorities(createAuthorityList("ROLE_USER")))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(createBody()))
-            .andExpect(status().isForbidden());
+            .andExpect(status().isNotFound());
     }
 
     @Test
@@ -149,6 +156,8 @@ class PaymentControllerTest {
 
     @Test
     void create_serviceRole_returns200WithPendingPayment() throws Exception {
+        when(orderLookupClient.find(orderId)).thenReturn(Optional.of(new OrderPaymentSummary(
+            orderId, UUID.fromString("00000000-0000-0000-0000-00000000a002"), "PENDING", new BigDecimal("98.00"), "USD")));
         when(paymentService.create(any(CreatePaymentRequest.class))).thenReturn(pendingPayment());
 
         mockMvc.perform(post("/api/v1/payments")
@@ -227,6 +236,8 @@ class PaymentControllerTest {
 
     @Test
     void create_adminRole_returns200() throws Exception {
+        when(orderLookupClient.find(orderId)).thenReturn(Optional.of(new OrderPaymentSummary(
+            orderId, UUID.fromString("00000000-0000-0000-0000-00000000a002"), "PENDING", new BigDecimal("98.00"), "USD")));
         when(paymentService.create(any(CreatePaymentRequest.class))).thenReturn(pendingPayment());
 
         mockMvc.perform(post("/api/v1/payments")
