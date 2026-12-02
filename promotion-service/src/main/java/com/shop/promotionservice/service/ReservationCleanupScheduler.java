@@ -7,6 +7,7 @@ import com.shop.promotionservice.repository.CampaignUserUsageRepository;
 import com.shop.promotionservice.repository.CouponUsageReservationRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,6 +21,9 @@ import java.util.List;
 @Component
 @Slf4j
 public class ReservationCleanupScheduler {
+
+    private static final int MAX_LOCK_ATTEMPTS = 3;
+    private static final long LOCK_RETRY_BACKOFF_MS = 50L;
 
     private final CouponUsageReservationRepository reservationRepository;
     private final CampaignRepository campaignRepository;
@@ -54,42 +58,62 @@ public class ReservationCleanupScheduler {
             java.util.concurrent.atomic.AtomicInteger expiredCounter =
                     new java.util.concurrent.atomic.AtomicInteger();
             while (true) {
-                Integer processed = transactionTemplate.execute(status -> {
-                    List<CouponUsageReservation> batch = reservationRepository.findByStatusAndExpiresAtBefore(
-                        UsageStatus.PENDING, Instant.now(), PageRequest.of(0, batchSize));
-                    if (batch.isEmpty()) {
-                        return null;
-                    }
-                    Instant now = Instant.now();
-                    int expired = 0;
-                    for (CouponUsageReservation reservation : batch) {
-                        int claimed = reservationRepository.claimForExpiry(
-                            reservation.getId(), UsageStatus.PENDING, UsageStatus.EXPIRED, now);
-                        if (claimed == 0) {
-                            continue;
-                        }
-                        expired++;
-                        reservation.setReleasedAt(now);
-                        campaignRepository.releaseQuota(reservation.getCampaignId(),
-                            reservation.getDiscountAmount());
-                        campaignUserUsageRepository.releaseQuota(reservation.getCampaignId(),
-                            reservation.getUserId());
-                        campaignRepository.findById(reservation.getCampaignId()).ifPresent(campaign ->
-                                eventPublisher.publishReleased(campaign, reservation, UsageStatus.PENDING.name()));
-                    }
-                    expiredCounter.addAndGet(expired);
-                    return batch.size();
-                });
-                if (processed == null || processed == 0) {
+                List<CouponUsageReservation> batch = reservationRepository.findByStatusAndExpiresAtBefore(
+                    UsageStatus.PENDING, Instant.now(), PageRequest.of(0, batchSize));
+                if (batch.isEmpty()) {
                     break;
                 }
-                total += processed;
+                for (CouponUsageReservation reservation : batch) {
+                    if (expireWithRetry(reservation)) {
+                        expiredCounter.incrementAndGet();
+                    }
+                }
+                total += batch.size();
             }
             if (total > 0) {
                 log.info("Expired-reservation sweep expired {} reservation(s)", expiredCounter.get());
             }
         } catch (Exception ex) {
             log.error("Expired-reservation sweep failed at batch boundary - will retry next cycle", ex);
+        }
+    }
+
+    private boolean expireWithRetry(CouponUsageReservation reservation) {
+        int attempt = 0;
+        while (true) {
+            try {
+                Boolean expired = transactionTemplate.execute(status -> expire(reservation));
+                return Boolean.TRUE.equals(expired);
+            } catch (PessimisticLockingFailureException ex) {
+                if (++attempt >= MAX_LOCK_ATTEMPTS || !pause(attempt)) {
+                    throw ex;
+                }
+            }
+        }
+    }
+
+    private boolean expire(CouponUsageReservation reservation) {
+        Instant now = Instant.now();
+        int claimed = reservationRepository.claimForExpiry(
+            reservation.getId(), UsageStatus.PENDING, UsageStatus.EXPIRED, now);
+        if (claimed == 0) {
+            return false;
+        }
+        reservation.setReleasedAt(now);
+        campaignRepository.releaseQuota(reservation.getCampaignId(), reservation.getDiscountAmount());
+        campaignUserUsageRepository.releaseQuota(reservation.getCampaignId(), reservation.getUserId());
+        campaignRepository.findById(reservation.getCampaignId()).ifPresent(campaign ->
+                eventPublisher.publishReleased(campaign, reservation, UsageStatus.PENDING.name()));
+        return true;
+    }
+
+    private boolean pause(int attempt) {
+        try {
+            Thread.sleep(LOCK_RETRY_BACKOFF_MS * attempt);
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

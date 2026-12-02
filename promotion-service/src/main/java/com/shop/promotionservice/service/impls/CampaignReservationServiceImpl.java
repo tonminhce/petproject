@@ -138,6 +138,10 @@ public class CampaignReservationServiceImpl implements CampaignReservationServic
         if (reservation.getStatus() != UsageStatus.PENDING) {
             throw BusinessException.of(ErrorCode.PROMOTION_RESERVATION_INVALID_STATE, id);
         }
+        if (!reservation.getExpiresAt().isAfter(clock.instant())) {
+            log.info("Reservation {} expired before release; the expiry sweep returns its quota", id);
+            return;
+        }
         Campaign campaign = loadCampaign(reservation);
         reservation.setStatus(UsageStatus.RELEASED);
         reservation.setReleasedAt(clock.instant());
