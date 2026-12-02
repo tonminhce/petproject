@@ -45,10 +45,6 @@ gateway:
   cors-allowed-origin-patterns:
     - ${CORS_ALLOWED_ORIGIN_PATTERNS:?CORS_ALLOWED_ORIGIN_PATTERNS must be set explicitly}
   public-endpoints:
-    - /actuator/health
-    - /actuator/health/**
-    - /actuator/info
-    - /actuator/prometheus
     - /v3/api-docs/**
     - /swagger-ui/**
     - /webjars/**
@@ -117,6 +113,8 @@ gateway:
     overrides: {}
 
 management:
+  server:
+    port: ${GATEWAY_MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:

@@ -127,11 +127,11 @@ class WebFluxIpAllowlistTests {
     }
 
     @Test
-    void actuatorHealthBypassesTheAllowlist() {
+    void actuatorIsNotServedOnTheApplicationPort() {
         client.get().uri("/actuator/health/liveness")
                 .header("X-Forwarded-For", "8.8.8.8")
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isNotFound();
     }
 
     @Test
