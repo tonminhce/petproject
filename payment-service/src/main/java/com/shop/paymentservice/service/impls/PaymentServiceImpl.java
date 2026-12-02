@@ -176,7 +176,14 @@ public class PaymentServiceImpl implements PaymentService {
             writer.releaseRefundLease(id);
             throw BusinessException.of(ErrorCode.REFUND_INVALID_STATE, current.getStatus());
         }
-        if (provider.refundSucceeded(current.getProviderIntentId(), current.getAmount()).orElse(false)) {
+        boolean alreadyRefunded;
+        try {
+            alreadyRefunded = provider.refundSucceeded(current.getProviderIntentId(), current.getAmount()).orElse(false);
+        } catch (RuntimeException ex) {
+            writer.releaseRefundLease(id);
+            throw ex;
+        }
+        if (alreadyRefunded) {
             return completeRefundResponse(id);
         }
         ProviderResult result = provider.refund(current.getId(), remaining,
