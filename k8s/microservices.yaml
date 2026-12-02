@@ -119,6 +119,13 @@ spec:
               value: "jdbc:postgresql://postgres.shop-system.svc.cluster.local:5432/paymentservice"
             - name: ORDER_SERVICE_URL
               value: "http://order-service.shop-system.svc.cluster.local:8084"
+            - name: KEYCLOAK_TOKEN_URL
+              value: "http://keycloak.shop-system.svc.cluster.local:8080/realms/ecommerce/protocol/openid-connect/token"
+            - name: PAYMENT_SERVICE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: shop-system-secrets
+                  key: PAYMENT_SERVICE_CLIENT_SECRET
           resources:
             requests:
               cpu: 500m

@@ -32,3 +32,6 @@ databaseChangeLog:
   - include:
       file: changelog-011-payment-order-cancellation.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changelog-012-payments-one-active-per-order.yaml
+      relativeToChangelogFile: true

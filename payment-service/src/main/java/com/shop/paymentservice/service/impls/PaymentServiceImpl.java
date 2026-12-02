@@ -84,6 +84,12 @@ public class PaymentServiceImpl implements PaymentService {
             return replay(existing.get(), req);
         }
 
+        repository.lockOrderForPaymentCreation(req.orderId().toString());
+        Optional<Payment> active = findActiveForOrder(req.orderId());
+        if (active.isPresent()) {
+            return sameOrderPayment(active.get(), req);
+        }
+
         PaymentProvider provider = resolveProviderForNewPayment(req.provider());
 
         Payment payment = Payment.builder()
@@ -98,10 +104,32 @@ public class PaymentServiceImpl implements PaymentService {
         try {
             return PaymentResponse.from(writer.insertIsolated(payment));
         } catch (DataIntegrityViolationException ex) {
-            Payment winner = repository.findByIdempotencyKey(req.idempotencyKey())
+            Optional<Payment> winner = repository.findByIdempotencyKey(req.idempotencyKey());
+            if (winner.isPresent()) {
+                return replay(winner.get(), req);
+            }
+            return findActiveForOrder(req.orderId())
+                    .map(current -> sameOrderPayment(current, req))
                     .orElseThrow(() -> ex);
-            return replay(winner, req);
         }
+    }
+
+    private Optional<Payment> findActiveForOrder(UUID orderId) {
+        return repository.findFirstByOrderIdAndStatusInOrderByCreatedAtDesc(orderId, PaymentStatus.ACTIVE_ORDER_STATES);
+    }
+
+    private PaymentResponse sameOrderPayment(Payment active, CreatePaymentRequest req) {
+        boolean sameCustomer = Objects.equals(active.getUserId(), req.userId());
+        boolean sameAmount = active.getAmount() != null
+                && req.amount() != null
+                && active.getAmount().compareTo(req.amount()) == 0;
+        boolean sameCurrency = Objects.equals(active.getCurrency(), req.currency());
+        if (sameCustomer && sameAmount && sameCurrency) {
+            return PaymentResponse.from(active);
+        }
+        log.warn("Order {} already holds active payment {} (status {}); refusing a second payment for requested amount {}",
+                req.orderId(), active.getId(), active.getStatus(), req.amount());
+        throw BusinessException.of(ErrorCode.PAYMENT_ALREADY_EXISTS, req.orderId());
     }
 
     private PaymentResponse replay(Payment payment, CreatePaymentRequest req) {
