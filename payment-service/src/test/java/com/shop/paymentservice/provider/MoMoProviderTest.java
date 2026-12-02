@@ -179,9 +179,8 @@ class MoMoProviderTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(jsonPath("$.orderId").value(refundOrderId))
                 .andExpect(jsonPath("$.transId").value(144492817L))
-                .andRespond(withSuccess("""
-                        {"resultCode":0,"message":"Successful","orderId":"%s","amount":50000}
-                        """.formatted(refundOrderId), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(refundResponse(refundOrderId, 50000L, "144492817"),
+                        MediaType.APPLICATION_JSON));
 
         PaymentProvider.ProviderResult result = provider.refund(paymentId, BigDecimal.valueOf(50000), "key-1",
                 "144492817");
@@ -217,6 +216,24 @@ class MoMoProviderTest {
 
         assertThat(result.outcome()).isEqualTo(PaymentProvider.Outcome.INDETERMINATE);
         assertThat(result.providerEventId()).isEqualTo("MOMO_REFUND_RESPONSE_MISMATCH");
+        server.verify();
+    }
+
+    @Test
+    void refund_isIndeterminateWhenTheResponseCarriesNoSignature() {
+        UUID paymentId = UUID.randomUUID();
+        String refundOrderId = "RF" + paymentId.toString().replace("-", "");
+        server.expect(requestTo(REFUND_URL))
+                .andRespond(withSuccess("""
+                        {"resultCode":0,"message":"Successful","orderId":"%s","amount":50000,\
+                        "requestId":"%s","transId":144492817}
+                        """.formatted(refundOrderId, refundOrderId), MediaType.APPLICATION_JSON));
+
+        PaymentProvider.ProviderResult result = provider.refund(paymentId, BigDecimal.valueOf(50000), "key-1",
+                "144492817");
+
+        assertThat(result.outcome()).isEqualTo(PaymentProvider.Outcome.INDETERMINATE);
+        assertThat(result.providerEventId()).isEqualTo("MOMO_REFUND_SIGNATURE_INVALID");
         server.verify();
     }
 
@@ -294,6 +311,20 @@ class MoMoProviderTest {
                 {"partnerCode":"%s","requestId":"%s","orderId":"%s","amount":50000,"responseTime":1700000000000,\
                 "message":"%s","resultCode":%d,"signature":"%s"}
                 """.formatted(PARTNER, orderId, orderId, message, resultCode, hmacSha256(data));
+    }
+
+    private String refundResponse(String refundOrderId, long amount, String transId) {
+        String data = "accessKey=" + ACCESS_KEY
+                + "&amount=" + amount
+                + "&description="
+                + "&orderId=" + refundOrderId
+                + "&partnerCode=" + PARTNER
+                + "&requestId=" + refundOrderId
+                + "&transId=" + transId;
+        return """
+                {"resultCode":0,"message":"Successful","orderId":"%s","amount":%d,\
+                "requestId":"%s","transId":%s,"signature":"%s"}
+                """.formatted(refundOrderId, amount, refundOrderId, transId, hmacSha256(data));
     }
 
     private String hmacSha256(String data) {

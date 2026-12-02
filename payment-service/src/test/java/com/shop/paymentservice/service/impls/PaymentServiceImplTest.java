@@ -9,6 +9,7 @@ import com.shop.paymentservice.constant.PaymentStatus;
 import com.shop.paymentservice.dto.CreatePaymentRequest;
 import com.shop.paymentservice.dto.PaymentResponse;
 import com.shop.paymentservice.entity.Payment;
+import com.shop.paymentservice.entity.PaymentEvent;
 import com.shop.paymentservice.provider.MockProvider;
 import com.shop.paymentservice.provider.PaymentProvider;
 import com.shop.paymentservice.provider.PaymentProviderFactory;
@@ -138,6 +139,28 @@ class PaymentServiceImplTest {
         assertThat(pending.getStatus()).isEqualTo(PaymentStatus.CAPTURED);
         assertThat(pending.getPreviousStatus()).isEqualTo(PaymentStatus.PENDING);
         assertThat(pending.getProviderIntentId()).isEqualTo("mock-evt-1");
+    }
+
+    @Test
+    void capture_confirmed_writesAPaymentEventAuditRow() {
+        Payment pending = payment(PaymentStatus.PENDING);
+        when(repository.findById(PAYMENT_ID)).thenReturn(Optional.of(pending));
+        when(provider.name()).thenReturn("mock");
+        when(provider.capture(PAYMENT_ID, AMOUNT, CURRENCY, IDEMPOTENCY_KEY))
+                .thenReturn(PaymentProvider.ProviderResult.confirmed("mock-evt-1"));
+        when(writer.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.capture(PAYMENT_ID);
+
+        ArgumentCaptor<PaymentEvent> captor = ArgumentCaptor.forClass(PaymentEvent.class);
+        verify(writer).insertEvent(captor.capture());
+        PaymentEvent audit = captor.getValue();
+        assertThat(audit.getPaymentId()).isEqualTo(PAYMENT_ID);
+        assertThat(audit.getProvider()).isEqualTo("mock");
+        assertThat(audit.getType()).isEqualTo("payment.captured.v1");
+        assertThat(audit.getStatus()).isEqualTo(PaymentEvent.STATUS_PROCESSED);
+        assertThat(audit.getProviderEventId()).isEqualTo("capture:" + PAYMENT_ID);
+        assertThat(audit.getPayload()).contains("status=CAPTURED").contains("amount=98.00");
     }
 
     @Test

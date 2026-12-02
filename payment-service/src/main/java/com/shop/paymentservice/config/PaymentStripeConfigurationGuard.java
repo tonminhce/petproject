@@ -13,6 +13,8 @@ public class PaymentStripeConfigurationGuard {
 
     private static final String STRIPE_PROVIDER = "stripe";
     private static final String TEST_KEY_PREFIX = "sk_test_";
+    private static final String LIVE_KEY_PREFIX = "sk_live_";
+    private static final String RESTRICTED_LIVE_KEY_PREFIX = "rk_live_";
     private static final String PRODUCTION_PROFILE = "prod";
 
     private final String provider;
@@ -42,10 +44,19 @@ public class PaymentStripeConfigurationGuard {
                     "Stripe sandbox and auto-confirm must be disabled when a live mode secret key is configured "
                             + "(SHOP_PAYMENT_STRIPE_SANDBOX, SHOP_PAYMENT_STRIPE_AUTO_CONFIRM_SANDBOX)");
         }
-        if (stripeProperties.secretKey().toLowerCase(Locale.ROOT).startsWith(TEST_KEY_PREFIX)
-                && environment.acceptsProfiles(Profiles.of(PRODUCTION_PROFILE))) {
+        boolean production = environment.acceptsProfiles(Profiles.of(PRODUCTION_PROFILE));
+        if (stripeProperties.secretKey().toLowerCase(Locale.ROOT).startsWith(TEST_KEY_PREFIX) && production) {
             throw new IllegalStateException(
                     "A test mode Stripe secret key is not allowed under the prod profile");
         }
+        if (production && stripeProperties.isConfigured() && !isLiveSecretKey(stripeProperties.secretKey())) {
+            throw new IllegalStateException(
+                    "A Stripe secret key under the prod profile must start with sk_live_ or rk_live_");
+        }
+    }
+
+    private static boolean isLiveSecretKey(String key) {
+        String normalized = key.toLowerCase(Locale.ROOT);
+        return normalized.startsWith(LIVE_KEY_PREFIX) || normalized.startsWith(RESTRICTED_LIVE_KEY_PREFIX);
     }
 }

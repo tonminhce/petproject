@@ -6,6 +6,7 @@ import com.shop.paymentservice.constant.PaymentStatus;
 import com.shop.paymentservice.dto.CreatePaymentRequest;
 import com.shop.paymentservice.dto.PaymentResponse;
 import com.shop.paymentservice.entity.Payment;
+import com.shop.paymentservice.entity.PaymentEvent;
 import com.shop.paymentservice.provider.PaymentProvider;
 import com.shop.paymentservice.provider.PaymentProvider.ProviderResult;
 import com.shop.paymentservice.provider.PaymentProviderFactory;
@@ -29,6 +30,8 @@ import java.util.UUID;
 @Service
 @Slf4j
 public class PaymentServiceImpl implements PaymentService {
+
+    private static final String CAPTURED_EVENT_TYPE = "payment.captured.v1";
 
     private final PaymentRepository repository;
     private final PaymentWriter writer;
@@ -144,8 +147,21 @@ public class PaymentServiceImpl implements PaymentService {
             payment.setProviderIntentId(result.providerEventId());
         }
         Payment saved = writer.save(payment);
-        writer.publishLifecycleEvent(saved, "payment.captured.v1");
+        writer.insertEvent(captureAuditEvent(payment));
+        writer.publishLifecycleEvent(saved, CAPTURED_EVENT_TYPE);
         return PaymentResponse.from(saved);
+    }
+
+    private PaymentEvent captureAuditEvent(Payment payment) {
+        return PaymentEvent.builder()
+                .paymentId(payment.getId())
+                .provider(payment.getProvider())
+                .providerEventId("capture:" + payment.getId())
+                .type(CAPTURED_EVENT_TYPE)
+                .payload("status=" + PaymentStatus.CAPTURED + ";amount=" + payment.getAmount().toPlainString()
+                        + ";currency=" + payment.getCurrency())
+                .status(PaymentEvent.STATUS_PROCESSED)
+                .build();
     }
 
     private PaymentResponse awaitClientConfirmation(Payment payment, ProviderResult result) {

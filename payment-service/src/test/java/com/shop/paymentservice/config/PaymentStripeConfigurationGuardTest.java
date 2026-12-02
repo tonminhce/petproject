@@ -87,6 +87,42 @@ class PaymentStripeConfigurationGuardTest {
     }
 
     @Test
+    void placeholderKeyUnderProdProfileIsRejected() {
+        contextRunner.withPropertyValues(
+                        "spring.profiles.active=prod",
+                        "shop.payment.provider=stripe",
+                        "shop.payment.stripe.secret-key=stripe_sandbox_key",
+                        "shop.payment.stripe.sandbox=false",
+                        "shop.payment.stripe.auto-confirm-sandbox=false")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(ctx.getStartupFailure()).hasStackTraceContaining("sk_live_ or rk_live_");
+                });
+    }
+
+    @Test
+    void liveKeyUnderProdProfileStarts() {
+        contextRunner.withPropertyValues(
+                        "spring.profiles.active=prod",
+                        "shop.payment.provider=stripe",
+                        "shop.payment.stripe.secret-key=sk_live_123",
+                        "shop.payment.stripe.sandbox=false",
+                        "shop.payment.stripe.auto-confirm-sandbox=false")
+                .run(ctx -> assertThat(ctx).hasNotFailed());
+    }
+
+    @Test
+    void restrictedLiveKeyUnderProdProfileStarts() {
+        contextRunner.withPropertyValues(
+                        "spring.profiles.active=prod",
+                        "shop.payment.provider=stripe",
+                        "shop.payment.stripe.secret-key=rk_live_123",
+                        "shop.payment.stripe.sandbox=false",
+                        "shop.payment.stripe.auto-confirm-sandbox=false")
+                .run(ctx -> assertThat(ctx).hasNotFailed());
+    }
+
+    @Test
     void stripeNotSelectedWithoutSecretKeyStarts() {
         contextRunner.withPropertyValues("shop.payment.provider=mock")
                 .run(ctx -> assertThat(ctx).hasNotFailed());

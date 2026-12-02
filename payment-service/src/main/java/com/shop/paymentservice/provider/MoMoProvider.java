@@ -174,7 +174,7 @@ public class MoMoProvider implements PaymentProvider {
             String transactionId) {
         String signature = response.path("signature").asText(null);
         if (signature == null || signature.isBlank()) {
-            return true;
+            return false;
         }
         Map<String, String> signed = new TreeMap<>();
         signed.put("accessKey", properties.accessKey());
